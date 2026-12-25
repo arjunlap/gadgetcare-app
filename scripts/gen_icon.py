@@ -73,7 +73,7 @@ def seg_d(px, py, ax, ay, bx, by):
 def poly_dist(px, py, pts):
     d = seg_d(px, py, pts[-1][0], pts[-1][1], pts[0][0], pts[0][1])
     for i in range(len(pts) - 1):
-        d = min(d, seg_d(px, py, pts[i][0], pts[i + 1][0], pts[i + 1][1]))
+        d = min(d, seg_d(px, py, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]))
     return d
 
 
