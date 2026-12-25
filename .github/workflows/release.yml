@@ -127,7 +127,7 @@ jobs:
           TAURI_ANDROID_KEYSTORE_PASSWORD: gadgetcare-ci-2026
           TAURI_ANDROID_KEY_ALIAS: gadgetcare
           TAURI_ANDROID_KEY_PASSWORD: gadgetcare-ci-2026
-        run: npx tauri android build apk
+        run: npx tauri android build --apk
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
