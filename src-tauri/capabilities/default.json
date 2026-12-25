@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for the GadgetCare main window. The frontend only uses core APIs; all data flows through HTTPS fetch to the configured GadgetCare server.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
