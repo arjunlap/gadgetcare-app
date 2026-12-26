@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLang } from "./lib/i18n";
-import { ApiError, bootstrap, getToken, logout as apiLogout, me, type SessionUser } from "./lib/api";
-import { getServerUrl } from "./lib/config";
-import { hasLocalData, initRemote, loadAll, migrateLocalToServer, resetStoreMemory } from "./lib/remote-store";
+import { ApiError, logout as apiLogout, me, type SessionUser } from "./lib/api";
+import { hasLocalData, initRemote, loadAll, migrateLocalToServer, resetStoreMemory, serverLooksEmpty } from "./lib/remote-store";
 import LoginView from "./components/rbm/LoginView";
 import SignupView from "./components/rbm/SignupView";
 import ServerSetupView from "./components/rbm/ServerSetupView";
@@ -20,12 +19,12 @@ type Route = "boot" | "connect" | "auth" | "auth-signup" | "app";
 const MIGRATE_ASKED_KEY = "gc.migrate.asked";
 
 /**
- * Aplikasi native GadgetCare — MODE FULL ONLINE (v0.1.4).
- * UI tetap replika desain web asli (design system RBM) yang dirender dari
- * bundle aplikasi, tetapi seluruh data (akun, servis, kas, gudang,
- * pelanggan) hidup di GadgetCare Server: semua operasi langsung ke server,
- * dan perubahan perangkat lain masuk otomatis. Tanpa koneksi, aplikasi
- * menampilkan status offline dengan antrean pengiriman ulang.
+ * Aplikasi native GadgetCare — MODE FULL ONLINE (v0.1.5).
+ * Seluruh data hidup di server web GadgetCare (gadgetcare.vercel.app)
+ * — akun dan data yang sama dengan web. UI tetap replika desain web
+ * asli (design system RBM) yang dirender dari bundle aplikasi.
+ * Tanpa koneksi, aplikasi menampilkan status offline dengan antrean
+ * pengiriman ulang.
  */
 export default function App() {
   const { t } = useLang();
@@ -42,14 +41,13 @@ export default function App() {
   const maybeMigrate = useCallback(async () => {
     try {
       if (!hasLocalData()) return;
-      const res = await bootstrap();
-      const empty = Object.values(res.data ?? {}).every((list) => !Array.isArray(list) || list.length === 0);
+      const empty = await serverLooksEmpty();
       if (!empty) return;
       if (localStorage.getItem(MIGRATE_ASKED_KEY)) return;
       const goOn = window.confirm(
         t(
-          "Data lama (mode offline) ditemukan di perangkat ini dan server Anda masih kosong. Unggah data lama ke server agar tersinkron di semua perangkat?",
-          "Old offline-mode data was found on this device and your server is still empty. Upload the old data to the server so it syncs across devices?",
+          "Data lama (mode offline) ditemukan di perangkat ini dan server masih kosong. Unggah data lama ke server agar tersinkron di semua perangkat?",
+          "Old offline-mode data was found on this device and the server is still empty. Upload the old data to the server so it syncs across devices?",
         ),
       );
       localStorage.setItem(MIGRATE_ASKED_KEY, "1");
@@ -75,16 +73,6 @@ export default function App() {
   }, [maybeMigrate]);
 
   async function boot() {
-    const base = getServerUrl();
-    if (!base) {
-      setRoute("connect");
-      return;
-    }
-    const token = getToken();
-    if (!token) {
-      setRoute("auth");
-      return;
-    }
     try {
       const u = await me();
       if (!u) {
@@ -94,7 +82,7 @@ export default function App() {
       enterApp(u);
       await loadAll();
     } catch (err) {
-      if (err instanceof ApiError && err.kind === "network") {
+      if (err instanceof ApiError && (err.kind === "network" || err.kind === "config")) {
         setBootError(err.message);
         setRoute("connect");
       } else {
@@ -162,9 +150,7 @@ export default function App() {
         initialError={bootError}
         onConnected={() => {
           setBootError("");
-          const token = getToken();
-          if (token) void boot();
-          else setRoute("auth");
+          void boot();
         }}
       />
     );
