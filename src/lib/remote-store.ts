@@ -1,32 +1,45 @@
 /* ============================================================
-   GadgetCare Native v0.1.4 — DATA LAYER FULL ONLINE.
-   Server adalah sumber kebenaran. Seluruh data diambil sekali
-   lewat GET /api/bootstrap ke memori aplikasi, lalu:
-   - Baca  : instan dari memori (UI tetap responsif).
-   - Tulis : langsung dikirim ke server (PUT/DELETE). Perubahan
-             diaplikasikan optimistis ke memori lebih dulu, dan
-             bila kirim gagal, masuk antrean ulang otomatis.
-   Data dari perangkat lain diperbarui otomatis (reload berkala,
-   saat kembali online, dan setelah operasi tulis).
+   GadgetCare Native v0.1.5 — DATA LAYER FULL ONLINE (SERVER WEB).
+   Server = server web GadgetCare (gadgetcare.vercel.app) — sumber
+   kebenaran data yang sama dengan web. Cara kerja:
+   - Baca : GET /api/services, /api/customers, /api/items, /api/kas,
+            /api/sparepart-usages -> dipetakan ke memori aplikasi.
+   - Tulis: langsung ke endpoint server web (POST/PUT/DELETE).
+            Perubahan diaplikasikan optimistis ke memori lebih dulu;
+            bila jaringan gagal, operasi masuk antrean ulang otomatis.
+   - Data dari perangkat lain masuk otomatis (reload berkala, saat
+     kembali online, dan setelah setiap operasi tulis).
 
-   API fungsi identik dengan lib/local-db.ts versi offline,
-   sehingga semua view cukup berganti import.
+   API fungsi identik dengan versi sebelumnya sehingga semua view
+   tidak perlu diubah.
    ============================================================ */
 
 import { useEffect, useState } from "react";
 import {
-  bootstrap,
-  deleteRecord,
+  apiGet,
+  apiSend,
   getCachedUser,
-  importData,
   markConnOffline,
   markConnOk,
-  putRecord,
+  setConnPending,
   subscribeConn,
   type SessionUser,
-  type SyncEntity,
 } from "./api";
-import { exportAllForImport, hasLocalData as localHasData, readBuckets, wipeLocalMirror, type Customer, type Item, type ItemType, type KasEntry, type KasKind, type PaymentMethod, type Service, type ServiceStatus, type StockKind, type StockMovement } from "./local-db";
+import {
+  hasLocalData as localHasData,
+  readBuckets,
+  wipeLocalMirror,
+  type Customer,
+  type Item,
+  type ItemType,
+  type KasEntry,
+  type KasKind,
+  type PaymentMethod,
+  type Service,
+  type ServiceStatus,
+  type StockKind,
+  type StockMovement,
+} from "./local-db";
 
 export type Role = "OWNER" | "CASHIER" | "TECHNICIAN" | "WAREHOUSE";
 export type { Customer, Item, ItemType, KasEntry, KasKind, PaymentMethod, Service, ServiceStatus, StockKind, StockMovement };
@@ -46,6 +59,7 @@ interface Memory {
   movements: StockMovement[];
   user: SessionUser | null;
   loaded: boolean;
+  invoicePrefix: string;
 }
 
 let mem: Memory = {
@@ -56,6 +70,7 @@ let mem: Memory = {
   movements: [],
   user: getCachedUser(),
   loaded: false,
+  invoicePrefix: "INV",
 };
 
 let version = 0;
@@ -94,11 +109,17 @@ export function useStoreVersion(): number {
 const RETRY_KEY = "gc.server.retry";
 
 interface RetryEntry {
-  entity: SyncEntity;
-  op: "put" | "del";
-  record: Record<string, unknown>;
+  id: string;
+  label: string;
+  method: string;
+  path: string;
+  body?: unknown;
+  /** salinan record optimistis agar tetap tampil saat reload */
+  mirror?: { entity: SyncEntity; record: Record<string, unknown> };
   at: string;
 }
+
+type SyncEntity = "service" | "customer" | "item" | "kas";
 
 function readRetry(): RetryEntry[] {
   try {
@@ -115,6 +136,7 @@ function writeRetry(q: RetryEntry[]): void {
   } catch {
     /* ignore */
   }
+  setConnPending(q.length);
   bump();
 }
 
@@ -122,13 +144,15 @@ export function pendingCount(): number {
   return readRetry().length;
 }
 
-function enqueueRetry(entity: SyncEntity, op: "put" | "del", record: Record<string, unknown>): void {
+function enqueueRetry(
+  label: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  mirror?: RetryEntry["mirror"],
+): void {
   const q = readRetry();
-  const rid = String(record.id ?? "");
-  const idx = q.findIndex((e) => e.entity === entity && e.op === op && String(e.record.id ?? "") === rid);
-  const entry: RetryEntry = { entity, op, record, at: new Date().toISOString() };
-  if (idx >= 0) q[idx] = entry;
-  else q.push(entry);
+  q.push({ id: uid(), label, method, path, body, mirror, at: new Date().toISOString() });
   writeRetry(q);
 }
 
@@ -139,60 +163,286 @@ export async function flushQueue(): Promise<void> {
   const q = readRetry();
   if (q.length === 0) return;
   flushing = true;
+  const removeEntry = (id: string): boolean => {
+    const cur = readRetry();
+    const idx = cur.findIndex((x) => x.id === id);
+    if (idx < 0) return false;
+    cur.splice(idx, 1);
+    writeRetry(cur);
+    return true;
+  };
   try {
-    const remaining = [...q];
-    for (const e of remaining) {
+    let dirty = false;
+    for (const e of q) {
       try {
-        if (e.op === "put") await putRecord(e.entity, e.record);
-        else await deleteRecord(e.entity, String(e.record.id ?? ""));
-        const cur = readRetry();
-        writeRetry(cur.filter((x) => !(x.entity === e.entity && x.op === e.op && String(x.record.id ?? "") === String(e.record.id ?? ""))));
+        await apiSend(e.method, e.path, e.body);
+        removeEntry(e.id);
+        dirty = true;
       } catch (err) {
         const kind = (err as { kind?: string }).kind;
         if (kind === "auth") return; // sesi habis -> berhenti, minta login ulang
-        return; // masih gagal (offline) -> coba lagi nanti
+        if (kind === "network") return; // masih offline -> entri tetap di antrean
+        /* kesalahan server (4xx/5xx): operasi tidak akan pernah berhasil,
+           buang dari antrean dan ambil keadaan sebenarnya dari server */
+        removeEntry(e.id);
+        dirty = true;
       }
     }
+    if (dirty) scheduleReload(200);
   } finally {
     flushing = false;
     bump();
   }
 }
 
-/* ============ kirim ke server ============ */
-
-function serverPut(entity: SyncEntity, record: Record<string, unknown>): void {
-  void putRecord(entity, record).catch(() => enqueueRetry(entity, "put", record));
-}
-
-function serverDelete(entity: SyncEntity, id: string): void {
-  void deleteRecord(entity, id).catch(() => enqueueRetry(entity, "del", { id }));
-}
-
 /* ============ memuat data dari server ============ */
 
+function asRec(v: unknown): Record<string, unknown> {
+  return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+}
+
+function s(v: unknown): string {
+  return v == null ? "" : String(v);
+}
+
+function n(v: unknown): number {
+  const x = parseFloat(String(v ?? ""));
+  return Number.isFinite(x) ? x : 0;
+}
+
+/* ---------- mapping server (web) -> model aplikasi ---------- */
+
+function mapService(o: Record<string, unknown>): Service {
+  const status = s(o.status).toUpperCase() as ServiceStatus;
+  const created = s(o.createdAt) || s(o.date) || nowISO();
+  const pay = s(o.payment).toUpperCase();
+  const paymentMethod: PaymentMethod =
+    pay === "TRANSFER" ? "TRANSFER" : pay === "CREDIT" ? "TEMPO" : pay === "QRIS" ? "QRIS" : "CASH";
+  const device = [s(o.brand), s(o.model)].filter(Boolean).join(" ");
+  return {
+    id: s(o.id) || uid(),
+    invoice: s(o.invoice),
+    customerId: s(o.customerId),
+    customerName: s(o.customerName),
+    phone: s(o.phone),
+    device,
+    complaint: s(o.damage),
+    note: s(o.description),
+    cost: n(o.subtotal),
+    downPayment: 0,
+    paid: status === "DIAMBIL" || status === "SELESAI",
+    paymentMethod,
+    status: status || "ANTRI",
+    cashier: s(o.cashier),
+    technician: s(o.technician),
+    deleted: false,
+    createdAt: created,
+    updatedAt: s(o.updatedAt) || created,
+  };
+}
+
+function mapCustomer(c: Record<string, unknown>): Customer {
+  const code = s(c.phoneCode) || "+62";
+  let phone = s(c.phone);
+  if (phone && code && !phone.startsWith("+") && !phone.startsWith(code)) phone = `${code}${phone}`;
+  const created = s(c.createdAt) || nowISO();
+  return {
+    id: s(c.id) || uid(),
+    name: s(c.name),
+    phone,
+    address: s(c.address),
+    note: "",
+    deleted: false,
+    createdAt: created,
+    updatedAt: s(c.updatedAt) || created,
+  };
+}
+
+function mapItem(i: Record<string, unknown>): Item {
+  const created = s(i.createdAt) || nowISO();
+  const type = (s(i.itemType).toUpperCase() || "SPAREPART") as ItemType;
+  return {
+    id: s(i.id) || uid(),
+    type: type === "DEVICE" || type === "PRODUCT" ? type : "SPAREPART",
+    name: s(i.name),
+    sku: s(i.code) || s(i.sku),
+    unit: "pcs",
+    storage: s(i.storage),
+    storageSub: s(i.storageSub),
+    stock: n(i.stock),
+    minStock: n(i.minStock),
+    price: n(i.sellPrice) || n(i.userPrice) || n(i.price),
+    deleted: false,
+    createdAt: created,
+    updatedAt: s(i.updatedAt) || created,
+  };
+}
+
+function mapKas(k: Record<string, unknown>): KasEntry {
+  const created = s(k.createdAt) || s(k.date) || nowISO();
+  const kind = (s(k.type).toUpperCase() || "IN") as KasKind;
+  return {
+    id: s(k.id) || uid(),
+    kind: kind === "OUT" ? "OUT" : "IN",
+    category: s(k.category) || "LAIN",
+    amount: n(k.amount),
+    note: s(k.note),
+    refService: s(k.refService) || s(k.refInvoice) || s(k.invoice),
+    deleted: false,
+    createdAt: created,
+    updatedAt: s(k.updatedAt) || created,
+  };
+}
+
+function mapMovement(u: Record<string, unknown>): StockMovement {
+  const created = s(u.date) || s(u.createdAt) || nowISO();
+  const qty = n(u.qty) || 1;
+  const note = [s(u.invoice), s(u.customerName), s(u.technician)].filter(Boolean).join(" · ");
+  return {
+    id: s(u.id) || uid(),
+    itemId: "",
+    itemName: s(u.name) || s(u.itemName),
+    kind: "OUT",
+    qty,
+    note,
+    createdAt: created,
+    updatedAt: created,
+  };
+}
+
+/* ---------- mapping model aplikasi -> server (web) ---------- */
+
+function todayISO(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function paymentToServer(pm: PaymentMethod): string {
+  /* server web: CASH | TRANSFER | CREDIT */
+  return pm === "TEMPO" ? "CREDIT" : pm === "QRIS" ? "TRANSFER" : pm;
+}
+
+function splitPhone(phone: string): { phoneCode: string; phone: string } {
+  const m = /^\+(\d{1,4})(.*)$/.exec(phone.trim());
+  if (m) return { phoneCode: `+${m[1]}`, phone: m[2] };
+  return { phoneCode: "+62", phone: phone.replace(/^0+/, "") };
+}
+
+function customerBody(c: Customer): Record<string, unknown> {
+  const { phoneCode, phone } = splitPhone(c.phone);
+  return { name: c.name, phoneCode, phone, address: c.address, type: "PERSONAL" };
+}
+
+function itemBody(i: Item): Record<string, unknown> {
+  return {
+    itemType: i.type,
+    name: i.name,
+    code: i.sku,
+    storage: i.storage,
+    storageSub: i.storageSub,
+    buyPrice: 0,
+    sellPrice: i.price,
+    userPrice: 0,
+    stock: i.stock,
+    minStock: i.minStock,
+  };
+}
+
+function kasBody(k: KasEntry): Record<string, unknown> {
+  return { type: k.kind, category: k.category, amount: k.amount, note: k.note, date: k.createdAt.slice(0, 10) || todayISO() };
+}
+
+function serviceBody(svc: Service, withInvoice = true): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    date: svc.createdAt.slice(0, 10) || todayISO(),
+    cashier: svc.cashier || getUser()?.name || "Owner",
+    customerId: svc.customerId || null,
+    customerName: svc.customerName,
+    address: "",
+    phone: svc.phone,
+    brand: svc.device,
+    model: "",
+    imei1: "",
+    imei2: "",
+    damage: svc.complaint,
+    damageCategory: "",
+    completeness: "",
+    technician: svc.technician,
+    warrantyClaim: false,
+    description: svc.note,
+    patternLock: "",
+    warranty: 0,
+    warrantyUnit: "Day",
+    subtotal: svc.cost,
+    payment: paymentToServer(svc.paymentMethod),
+    status: svc.status,
+  };
+  if (withInvoice && svc.invoice) body.invoice = svc.invoice;
+  return body;
+}
+
+/* ============ reload ============ */
+
 let reloading = false;
+let reloadTimer: number | null = null;
+
+function scheduleReload(delay = 900): void {
+  if (reloadTimer !== null) window.clearTimeout(reloadTimer);
+  reloadTimer = window.setTimeout(() => {
+    reloadTimer = null;
+    void reload().catch(() => undefined);
+  }, delay);
+}
+
+async function fetchAll(): Promise<{
+  services: Service[];
+  customers: Customer[];
+  items: Item[];
+  kas: KasEntry[];
+  movements: StockMovement[];
+  invoicePrefix: string;
+}> {
+  const [svc, cus, itms, kas, spu, store] = await Promise.all([
+    apiGet<{ orders?: unknown[] }>("/api/services"),
+    apiGet<{ customers?: unknown[] }>("/api/customers"),
+    apiGet<{ items?: unknown[] }>("/api/items"),
+    apiGet<{ transactions?: unknown[] }>("/api/kas"),
+    apiGet<{ usages?: unknown[] }>("/api/sparepart-usages"),
+    apiGet<{ store?: { invoicePrefix?: string } }>("/api/store"),
+  ]);
+  return {
+    services: (svc.orders ?? []).map(asRec).map(mapService),
+    customers: (cus.customers ?? []).map(asRec).map(mapCustomer),
+    items: (itms.items ?? []).map(asRec).map(mapItem),
+    kas: (kas.transactions ?? []).map(asRec).map(mapKas),
+    movements: (spu.usages ?? []).map(asRec).map(mapMovement),
+    invoicePrefix: (store.store?.invoicePrefix || "INV").trim() || "INV",
+  };
+}
 
 export async function reload(silent = true): Promise<void> {
   if (reloading) return;
   reloading = true;
   try {
-    const res = await bootstrap();
+    const data = await fetchAll();
     mem = {
-      services: (res.data.service ?? []).filter((r) => r.deleted !== true) as unknown as Service[],
-      customers: (res.data.customer ?? []).filter((r) => r.deleted !== true) as unknown as Customer[],
-      items: (res.data.item ?? []).filter((r) => r.deleted !== true) as unknown as Item[],
-      kas: (res.data.kas ?? []).filter((r) => r.deleted !== true) as unknown as KasEntry[],
-      movements: (res.data.movement ?? []).filter((r) => r.deleted !== true) as unknown as StockMovement[],
-      user: res.user,
+      ...data,
+      user: getUser(),
       loaded: true,
     };
     markConnOk();
-    /* perubahan lokal yang belum sampai ke server tetap ditampilkan */
+    /* record yang gagal terkirim (masih di antrean) tetap ditampilkan */
     for (const e of readRetry()) {
-      if (e.op !== "put") continue;
-      const list = (e.entity === "service" ? mem.services : e.entity === "customer" ? mem.customers : e.entity === "item" ? mem.items : e.entity === "kas" ? mem.kas : mem.movements) as { id: string }[];
-      const rec = e.record as { id: string };
+      if (!e.mirror) continue;
+      const rec = e.mirror.record as { id: string };
+      const list = (
+        e.mirror.entity === "service"
+          ? mem.services
+          : e.mirror.entity === "customer"
+            ? mem.customers
+            : e.mirror.entity === "item"
+              ? mem.items
+              : mem.kas
+      ) as unknown as { id: string }[];
       const idx = list.findIndex((r) => r.id === rec.id);
       if (idx >= 0) (list as unknown[])[idx] = rec;
       else list.push(rec);
@@ -201,11 +451,8 @@ export async function reload(silent = true): Promise<void> {
   } catch (err) {
     const kind = (err as { kind?: string }).kind;
     if (kind === "network") {
-      if (!silent) markConnOffline("Tidak bisa menghubungi server.");
-      else markConnOffline("");
-      throw err;
+      markConnOffline(silent ? "" : "Tidak bisa menghubungi server.");
     }
-    if (kind === "auth") throw err;
     throw err;
   } finally {
     reloading = false;
@@ -234,8 +481,24 @@ export function resetStoreMemory(): void {
     movements: [],
     user: null,
     loaded: false,
+    invoicePrefix: "INV",
   };
   bump();
+}
+
+/** True bila akun server masih kosong (untuk tawaran migrasi data lama). */
+export async function serverLooksEmpty(): Promise<boolean> {
+  try {
+    const [svc, cus] = await Promise.all([
+      apiGet<{ orders?: unknown[] }>("/api/services"),
+      apiGet<{ customers?: unknown[] }>("/api/customers"),
+    ]);
+    return (svc.orders ?? []).length === 0 && (cus.customers ?? []).length === 0;
+  } catch (err) {
+    const kind = (err as { kind?: string }).kind;
+    if (kind === "auth") throw err;
+    return false;
+  }
 }
 
 /* ============ init: sinkron berkala & event jaringan ============ */
@@ -246,7 +509,6 @@ export function initRemote(): void {
   if (initialized) return;
   initialized = true;
   window.addEventListener("online", () => {
-    markConnOk();
     void flushQueue().then(() => reload().catch(() => undefined));
   });
   window.addEventListener("offline", () => markConnOffline("Perangkat sedang offline."));
@@ -272,7 +534,7 @@ function nowISO(): string {
   return new Date().toISOString();
 }
 
-function normService(s: Partial<Service> & { id: string }): Service {
+function normService(sv: Partial<Service> & { id: string }): Service {
   return {
     invoice: "",
     customerId: "",
@@ -291,7 +553,7 @@ function normService(s: Partial<Service> & { id: string }): Service {
     deleted: false,
     createdAt: nowISO(),
     updatedAt: nowISO(),
-    ...s,
+    ...sv,
   };
 }
 function normCustomer(c: Partial<Customer> & { id: string }): Customer {
@@ -310,19 +572,38 @@ function normKas(k: Partial<KasEntry> & { id: string }): KasEntry {
   };
 }
 function normMov(m: Partial<StockMovement> & { id: string }): StockMovement {
-  return { itemId: "", itemName: "", kind: "IN", qty: 0, note: "", createdAt: nowISO(), updatedAt: nowISO(), ...m };
+  return { itemId: "", itemName: "", kind: "OUT", qty: 0, note: "", createdAt: nowISO(), updatedAt: nowISO(), ...m };
+}
+
+/** Kirim operasi ke server; gagal jaringan -> masuk antrean ulang. */
+function serverOp(
+  label: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  mirror?: RetryEntry["mirror"],
+): void {
+  void apiSend(method, path, body)
+    .then(() => scheduleReload())
+    .catch((err: unknown) => {
+      const kind = (err as { kind?: string }).kind;
+      if (kind === "network") enqueueRetry(label, method, path, body, mirror);
+      else if (kind === "auth") markConnOffline("Sesi berakhir — silakan masuk kembali.");
+      else scheduleReload(300); /* 4xx: ambil keadaan sebenarnya dari server */
+      bump();
+    });
 }
 
 /* =================== SERVICE =================== */
 
 export function listServices(opts?: { status?: ServiceStatus | "ALL"; search?: string; activeOnly?: boolean }): Service[] {
-  let all = mem.services.map((s) => normService(s));
-  if (opts?.activeOnly !== false) all = all.filter((s) => !s.deleted);
-  if (opts?.status && opts.status !== "ALL") all = all.filter((s) => s.status === opts.status);
+  let all = mem.services.map((x) => normService(x));
+  if (opts?.activeOnly !== false) all = all.filter((x) => !x.deleted);
+  if (opts?.status && opts.status !== "ALL") all = all.filter((x) => x.status === opts.status);
   if (opts?.search) {
     const q = opts.search.toLowerCase();
-    all = all.filter((s) =>
-      [s.invoice, s.customerName, s.phone, s.device, s.complaint, s.technician]
+    all = all.filter((x) =>
+      [x.invoice, x.customerName, x.phone, x.device, x.complaint, x.technician]
         .join(" ")
         .toLowerCase()
         .includes(q),
@@ -332,13 +613,16 @@ export function listServices(opts?: { status?: ServiceStatus | "ALL"; search?: s
 }
 
 export function getService(id: string): Service | null {
-  const found = mem.services.find((s) => s.id === id);
+  const found = mem.services.find((x) => x.id === id);
   return found ? normService(found) : null;
 }
 
 function nextInvoice(): string {
-  const n = mem.services.length + 1;
-  return `INV-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(n).padStart(4, "0")}`;
+  const prefix = mem.invoicePrefix || "INV";
+  const count = mem.services.length + 1;
+  const d = new Date();
+  const ym = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return `${prefix}-${ym}-${String(count).padStart(4, "0")}`;
 }
 
 export function addService(input: {
@@ -365,7 +649,7 @@ export function addService(input: {
     complaint: input.complaint.trim(),
     note: input.note?.trim() ?? "",
     cost: Math.max(0, Math.round(input.cost || 0)),
-    downPayment: Math.max(0, Math.round(input.downPayment || 0)),
+    downPayment: 0,
     paymentMethod: input.paymentMethod ?? "CASH",
     cashier: input.cashier,
     technician: input.technician?.trim() || "",
@@ -374,65 +658,104 @@ export function addService(input: {
     updatedAt: now,
   });
   mem.services.push(svc);
-  serverPut("service", svc as unknown as Record<string, unknown>);
+  serverOp("service", "POST", "/api/services", serviceBody(svc), {
+    entity: "service",
+    record: svc as unknown as Record<string, unknown>,
+  });
   bump();
   return svc;
 }
 
+function replaceService(updated: Service): void {
+  const idx = mem.services.findIndex((x) => x.id === updated.id);
+  if (idx >= 0) mem.services[idx] = updated;
+}
+
 export function updateService(id: string, patch: Partial<Omit<Service, "id" | "createdAt">>): Service | null {
-  const idx = mem.services.findIndex((s) => s.id === id);
+  const idx = mem.services.findIndex((x) => x.id === id);
   if (idx < 0) return null;
   const updated: Service = { ...mem.services[idx], ...patch, id, updatedAt: nowISO() };
   mem.services[idx] = updated;
-  serverPut("service", updated as unknown as Record<string, unknown>);
+  serverOp("service", "PUT", `/api/services/${encodeURIComponent(id)}`, serviceBody(updated), {
+    entity: "service",
+    record: updated as unknown as Record<string, unknown>,
+  });
   bump();
   return updated;
 }
 
 export function deleteService(id: string): void {
-  const idx = mem.services.findIndex((s) => s.id === id);
+  const idx = mem.services.findIndex((x) => x.id === id);
   if (idx < 0) return;
   mem.services[idx] = { ...mem.services[idx], deleted: true, updatedAt: nowISO() };
-  serverDelete("service", id);
+  serverOp("service", "DELETE", `/api/services/${encodeURIComponent(id)}`);
   bump();
 }
 
-/** Catat pemasukan kas otomatis untuk sisa tagihan servis. */
-function recordServicePayment(svc: Service, auto: boolean): void {
-  const sisa = svc.cost - svc.downPayment;
-  if (sisa <= 0) return;
-  const already = mem.kas.some((k) => !k.deleted && k.refService === svc.invoice && k.kind === "IN");
-  if (already) return;
-  addKas("IN", sisa, `${auto ? "Servis" : "Pembayaran"} ${svc.invoice} — ${svc.customerName}`, {
-    category: "SERVIS",
-    refService: svc.invoice,
+/** Kirim perubahan status memakai endpoint alur web (finish/taken/refund). */
+function sendServiceTransition(svc: Service): void {
+  const id = encodeURIComponent(svc.id);
+  let method = "PUT";
+  let path = `/api/services/${id}`;
+  let body: unknown = serviceBody(svc);
+  switch (svc.status) {
+    case "PROSES":
+      method = "PUT";
+      path = `/api/services/${id}`;
+      body = { status: "PROSES", prosesNote: "" };
+      break;
+    case "SELESAI":
+      method = "POST";
+      path = `/api/services/${id}/finish`;
+      body = { technician: svc.technician || "-", noSparepart: true, inStore: [], outStore: [] };
+      break;
+    case "DIAMBIL":
+      method = "POST";
+      path = `/api/services/${id}/taken`;
+      body = {
+        dateReceived: todayISO(),
+        warranty: 0,
+        warrantyUnit: "Day",
+        qcAfterRepaired: false,
+        subtotal: svc.cost,
+        voucher: "",
+        voucherValue: 0,
+        payment: paymentToServer(svc.paymentMethod),
+        paymentBank: "",
+      };
+      break;
+    case "BATAL":
+      method = "PUT";
+      path = `/api/services/${id}`;
+      body = { status: "BATAL", description: svc.note || svc.complaint || "-" };
+      break;
+    case "REFUND":
+      method = "GET";
+      path = `/api/services/${id}/refund`;
+      body = undefined;
+      break;
+    default:
+      break;
+  }
+  serverOp("service", method, path, body, {
+    entity: "service",
+    record: svc as unknown as Record<string, unknown>,
   });
 }
 
-/** Ubah status + efek otomatis: kas masuk saat DIAMBIL, kas keluar saat REFUND. */
+/** Ubah status servis; server web menangani efek samping (kas, garansi). */
 export function setServiceStatus(id: string, status: ServiceStatus): Service | null {
   const cur = getService(id);
   if (!cur) return null;
-  const updated = updateService(id, { status });
-  if (!updated) return null;
-
-  if (status === "DIAMBIL") {
-    if (!updated.paid && updated.cost > 0) {
-      const paid = updateService(id, { paid: true });
-      recordServicePayment(paid ?? updated, true);
-    } else if (updated.cost > updated.downPayment) {
-      recordServicePayment(updated, true);
-    }
-  }
-  if (status === "REFUND" && updated.cost > 0) {
-    const already = mem.kas.some((k) => !k.deleted && k.refService === updated.invoice && k.kind === "OUT" && k.category === "REFUND");
-    if (!already) {
-      addKas("OUT", updated.cost, `Refund ${updated.invoice} — ${updated.customerName}`, {
-        category: "REFUND",
-        refService: updated.invoice,
-      });
-    }
-  }
+  const updated: Service = {
+    ...cur,
+    status,
+    paid: status === "DIAMBIL" || status === "SELESAI" ? true : cur.paid,
+    updatedAt: nowISO(),
+  };
+  replaceService(updated);
+  sendServiceTransition(updated);
+  bump();
   return getService(id);
 }
 
@@ -440,8 +763,13 @@ export function setServiceStatus(id: string, status: ServiceStatus): Service | n
 export function markServicePaid(id: string, method: PaymentMethod): Service | null {
   const cur = getService(id);
   if (!cur) return null;
-  const updated = updateService(id, { paid: true, paymentMethod: method });
-  if (updated) recordServicePayment(updated, false);
+  const updated: Service = { ...cur, paid: true, paymentMethod: method, updatedAt: nowISO() };
+  replaceService(updated);
+  serverOp("service", "PUT", `/api/services/${encodeURIComponent(id)}`, serviceBody(updated), {
+    entity: "service",
+    record: updated as unknown as Record<string, unknown>,
+  });
+  bump();
   return getService(id);
 }
 
@@ -449,7 +777,7 @@ export function serviceSummary(): Record<ServiceStatus, number> {
   const sum: Record<ServiceStatus, number> = {
     ANTRI: 0, PROSES: 0, SELESAI: 0, BATAL: 0, DIAMBIL: 0, REFUND: 0,
   };
-  for (const s of listServices()) sum[s.status] += 1;
+  for (const x of listServices()) sum[x.status] += 1;
   return sum;
 }
 
@@ -476,7 +804,10 @@ export function addCustomer(input: { name: string; phone: string; address: strin
     updatedAt: now,
   });
   mem.customers.push(c);
-  serverPut("customer", c as unknown as Record<string, unknown>);
+  serverOp("customer", "POST", "/api/customers", customerBody(c), {
+    entity: "customer",
+    record: c as unknown as Record<string, unknown>,
+  });
   bump();
   return c;
 }
@@ -486,7 +817,10 @@ export function updateCustomer(id: string, patch: Partial<Omit<Customer, "id" | 
   if (idx < 0) return null;
   const updated: Customer = { ...mem.customers[idx], ...patch, id, updatedAt: nowISO() };
   mem.customers[idx] = updated;
-  serverPut("customer", updated as unknown as Record<string, unknown>);
+  serverOp("customer", "PUT", `/api/customers/${encodeURIComponent(id)}`, customerBody(updated), {
+    entity: "customer",
+    record: updated as unknown as Record<string, unknown>,
+  });
   bump();
   return updated;
 }
@@ -495,14 +829,14 @@ export function deleteCustomer(id: string): void {
   const idx = mem.customers.findIndex((c) => c.id === id);
   if (idx < 0) return;
   mem.customers[idx] = { ...mem.customers[idx], deleted: true, updatedAt: nowISO() };
-  serverDelete("customer", id);
+  serverOp("customer", "DELETE", `/api/customers/${encodeURIComponent(id)}`);
   bump();
 }
 
 /** Riwayat servis pelanggan (berdasar customerId / nomor HP / nama). */
 export function customerHistory(c: Customer): Service[] {
   return listServices().filter(
-    (s) => s.customerId === c.id || (c.phone && s.phone === c.phone) || s.customerName === c.name,
+    (x) => x.customerId === c.id || (c.phone && x.phone === c.phone) || x.customerName === c.name,
   );
 }
 
@@ -539,7 +873,10 @@ export function addItem(input: {
     updatedAt: now,
   });
   mem.items.push(it);
-  serverPut("item", it as unknown as Record<string, unknown>);
+  serverOp("item", "POST", "/api/items", itemBody(it), {
+    entity: "item",
+    record: it as unknown as Record<string, unknown>,
+  });
   bump();
   return it;
 }
@@ -549,7 +886,10 @@ export function updateItem(id: string, patch: Partial<Omit<Item, "id" | "created
   if (idx < 0) return null;
   const updated: Item = { ...mem.items[idx], ...patch, id, updatedAt: nowISO() };
   mem.items[idx] = updated;
-  serverPut("item", updated as unknown as Record<string, unknown>);
+  serverOp("item", "PUT", `/api/items/${encodeURIComponent(id)}`, itemBody(updated), {
+    entity: "item",
+    record: updated as unknown as Record<string, unknown>,
+  });
   bump();
   return updated;
 }
@@ -558,11 +898,11 @@ export function deleteItem(id: string): void {
   const idx = mem.items.findIndex((i) => i.id === id);
   if (idx < 0) return;
   mem.items[idx] = { ...mem.items[idx], deleted: true, updatedAt: nowISO() };
-  serverDelete("item", id);
+  serverOp("item", "DELETE", `/api/items/${encodeURIComponent(id)}`);
   bump();
 }
 
-/** Stok masuk/keluar + riwayat pergerakan. */
+/** Stok masuk/keluar + riwayat pergerakan (riwayat lokal). */
 export function adjustStock(id: string, kind: StockKind, qty: number, note: string): { ok: boolean; error?: string; item?: Item } {
   const idx = mem.items.findIndex((i) => i.id === id);
   if (idx < 0) return { ok: false, error: "Item tidak ditemukan." };
@@ -591,8 +931,10 @@ export function adjustStock(id: string, kind: StockKind, qty: number, note: stri
   });
   mem.movements.push(mov);
 
-  serverPut("item", updated as unknown as Record<string, unknown>);
-  serverPut("movement", mov as unknown as Record<string, unknown>);
+  serverOp("item", "PUT", `/api/items/${encodeURIComponent(id)}`, itemBody(updated), {
+    entity: "item",
+    record: updated as unknown as Record<string, unknown>,
+  });
   bump();
   return { ok: true, item: updated };
 }
@@ -628,7 +970,10 @@ export function addKas(kind: KasKind, amount: number, note: string, opts?: { cat
     updatedAt: now,
   });
   mem.kas.push(e);
-  serverPut("kas", e as unknown as Record<string, unknown>);
+  serverOp("kas", "POST", "/api/kas", kasBody(e), {
+    entity: "kas",
+    record: e as unknown as Record<string, unknown>,
+  });
   bump();
   return e;
 }
@@ -638,7 +983,33 @@ export function updateKas(id: string, patch: Partial<Omit<KasEntry, "id" | "crea
   if (idx < 0) return null;
   const updated: KasEntry = { ...mem.kas[idx], ...patch, id, updatedAt: nowISO() };
   mem.kas[idx] = updated;
-  serverPut("kas", updated as unknown as Record<string, unknown>);
+  const path = `/api/kas/${encodeURIComponent(id)}`;
+  /* web hanya menyediakan POST (buat) & DELETE; coba PUT, bila tidak ada
+     terapkan sebagai hapus + buat baru */
+  void (async () => {
+    try {
+      await apiSend("PUT", path, kasBody(updated));
+      scheduleReload();
+    } catch (err) {
+      const e = err as { kind?: string; status?: number };
+      if (e.kind === "network") {
+        enqueueRetry("kas", "PUT", path, kasBody(updated), {
+          entity: "kas",
+          record: updated as unknown as Record<string, unknown>,
+        });
+        return;
+      }
+      if (e.kind === "auth") return;
+      try {
+        await apiSend("DELETE", path);
+        await apiSend("POST", "/api/kas", kasBody(updated));
+        scheduleReload();
+      } catch (err2) {
+        const e2 = err2 as { kind?: string };
+        if (e2.kind === "network") enqueueRetry("kas", "POST", "/api/kas", kasBody(updated));
+      }
+    }
+  })();
   bump();
   return updated;
 }
@@ -647,7 +1018,7 @@ export function deleteKas(id: string): void {
   const idx = mem.kas.findIndex((k) => k.id === id);
   if (idx < 0) return;
   mem.kas[idx] = { ...mem.kas[idx], deleted: true, updatedAt: nowISO() };
-  serverDelete("kas", id);
+  serverOp("kas", "DELETE", `/api/kas/${encodeURIComponent(id)}`);
   bump();
 }
 
@@ -666,7 +1037,7 @@ export function factoryReset(): void {
   bump();
 }
 
-/* =================== migrasi data lama (v0.1.3) -> server =================== */
+/* ============ migrasi data lama (v0.1.3) -> server web ============ */
 
 export function hasLocalData(): boolean {
   return localHasData();
@@ -674,14 +1045,44 @@ export function hasLocalData(): boolean {
 
 /** Kirim seluruh data lama di perangkat ke server, lalu bersihkan lokal. */
 export async function migrateLocalToServer(): Promise<number> {
-  const payload = exportAllForImport();
-  const total = Object.values(payload).reduce((a, l) => a + (l?.length ?? 0), 0);
-  if (total === 0) return 0;
-  const imported = await importData(payload);
-  await reload();
-  /* record yang berhasil masuk ke server tak perlu lagi di antrean lokal */
+  const b = readBuckets();
+  const alive = (list: Record<string, unknown>[]) => list.filter((r) => r && r.deleted !== true);
+  let imported = 0;
+  for (const r of alive(b.customer)) {
+    try {
+      await apiSend("POST", "/api/customers", customerBody(mapCustomer(r)));
+      imported += 1;
+    } catch (err) {
+      if ((err as { kind?: string }).kind === "auth") throw err;
+    }
+  }
+  for (const r of alive(b.item)) {
+    try {
+      await apiSend("POST", "/api/items", itemBody(mapItem(r)));
+      imported += 1;
+    } catch (err) {
+      if ((err as { kind?: string }).kind === "auth") throw err;
+    }
+  }
+  for (const r of alive(b.kas)) {
+    try {
+      await apiSend("POST", "/api/kas", kasBody(mapKas(r)));
+      imported += 1;
+    } catch (err) {
+      if ((err as { kind?: string }).kind === "auth") throw err;
+    }
+  }
+  for (const r of alive(b.service)) {
+    try {
+      await apiSend("POST", "/api/services", serviceBody(mapService(r)));
+      imported += 1;
+    } catch (err) {
+      if ((err as { kind?: string }).kind === "auth") throw err;
+    }
+  }
   wipeLocalMirror();
   writeRetry([]);
+  await reload().catch(() => undefined);
   bump();
   return imported;
 }
