@@ -1,3 +1,14 @@
+/* ============================================================
+   Klien API GadgetCare — MODE FULL ONLINE (v0.1.4).
+   Server adalah sumber kebenaran data. Semua request memakai
+   Authorization: Bearer <token> (token disimpan di localStorage),
+   sehingga tidak tergantung cookie/SameSite dan aman di semua
+   platform webview (Windows/macOS/Linux/Android).
+
+   Kontrak server: lihat server/README.md di repo.
+   ============================================================ */
+
+import { useEffect, useState } from "react";
 import { getServerUrl } from "./config";
 
 export interface SessionUser {
@@ -5,143 +16,235 @@ export interface SessionUser {
   email: string;
   name: string;
   role: string;
-  storeId: string | null;
-}
-
-export interface DashboardRow {
-  key: string;
-  name: string;
-  laba: number | null;
-  pengeluaran: number | null;
-}
-
-export interface DashboardData {
-  monthISO: string;
-  rows: DashboardRow[];
-  totalLaba: number;
-  totalPengeluaran: number;
-  profit: number;
-  asset: {
-    product: number;
-    sparepart: number;
-    perangkat: number;
-    capex: number;
-    total: number;
-  };
-  noteService: { invoice: string; customerName: string; description: string }[];
-  lowStock: {
-    count: number;
-    items: {
-      id: string;
-      name: string;
-      itemType: string;
-      code: string;
-      stock: number;
-      minStock: number;
-      unit: string;
-      storage: string;
-      storageSub: string;
-    }[];
-  };
+  storeName?: string;
 }
 
 export interface RegisterPayload {
-  username: string;
+  storeName: string;
   email: string;
   password: string;
-  confirmPassword: string;
-  storeName: string;
-  storeAddress: string;
-  phoneCode: string;
-  phone: string;
-  token: string;
 }
 
-export interface RegisterResult {
-  ok: boolean;
-  user: SessionUser;
-  storeUrl: string;
-  expiry: string;
-  trial: boolean;
+export type SyncEntity = "service" | "customer" | "item" | "kas" | "movement";
+
+export interface BootstrapData {
+  service: Record<string, unknown>[];
+  customer: Record<string, unknown>[];
+  item: Record<string, unknown>[];
+  kas: Record<string, unknown>[];
+  movement: Record<string, unknown>[];
 }
 
 export class ApiError extends Error {
   status: number;
+  kind: "network" | "auth" | "config" | "server";
 
-  constructor(status: number, message: string) {
+  constructor(kind: ApiError["kind"], status: number, message: string) {
     super(message);
+    this.kind = kind;
     this.status = status;
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/* ============ token & sesi (localStorage) ============ */
+
+const TOKEN_KEY = "gc.server.token";
+const USER_KEY = "gc.server.user";
+
+export function getToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage penuh / tidak tersedia */
+  }
+}
+
+export function getCachedUser(): SessionUser | null {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? (JSON.parse(raw) as SessionUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedUser(user: SessionUser | null): void {
+  try {
+    if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
+    else localStorage.removeItem(USER_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/* ============ status koneksi (dipakai chip topbar) ============ */
+
+export type ConnStatus = "ok" | "offline" | "checking";
+
+export interface ConnState {
+  status: ConnStatus;
+  pending: number;
+  lastOkAt: string | null;
+  message: string;
+}
+
+let conn: ConnState = { status: "checking", pending: 0, lastOkAt: null, message: "" };
+const connListeners = new Set<() => void>();
+
+export function getConnState(): ConnState {
+  return { ...conn };
+}
+
+export function subscribeConn(fn: () => void): () => void {
+  connListeners.add(fn);
+  return () => {
+    connListeners.delete(fn);
+  };
+}
+
+/** Hook React: langganan status koneksi (dipakai chip topbar & Settings). */
+export function useConnState(): ConnState {
+  const [s, setS] = useState<ConnState>(getConnState());
+  useEffect(() => subscribeConn(() => setS(getConnState())), []);
+  return s;
+}
+
+function setConn(patch: Partial<ConnState>): void {
+  conn = { ...conn, ...patch };
+  connListeners.forEach((f) => f());
+}
+
+export function markConnOk(): void {
+  setConn({ status: "ok", lastOkAt: new Date().toISOString(), message: "" });
+}
+
+export function markConnOffline(message: string): void {
+  setConn({ status: "offline", message });
+}
+
+export function markConnChecking(): void {
+  setConn({ status: "checking" });
+}
+
+/* ============ request dasar ============ */
+
+interface ApiResponse<T> {
+  status: number;
+  data: T;
+}
+
+async function request<T>(path: string, init?: { method?: string; body?: unknown }): Promise<ApiResponse<T>> {
   const base = getServerUrl();
   if (!base) {
-    throw new ApiError(
-      0,
-      "Server belum dikonfigurasi. Buka Settings untuk mengisi alamat server GadgetCare."
-    );
+    throw new ApiError("config", 0, "Server belum dikonfigurasi. Isi alamat server terlebih dahulu.");
   }
+  const token = getToken();
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, {
-      ...init,
-      credentials: "include",
-      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      method: init?.method ?? "GET",
+      credentials: "omit",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
     });
   } catch {
-    throw new ApiError(
-      0,
-      `Tidak bisa menghubungi ${base}. Periksa koneksi internet atau alamat server di Settings.`
-    );
+    markConnOffline("Tidak bisa menghubungi server.");
+    throw new ApiError("network", 0, `Tidak bisa menghubungi ${base}. Periksa koneksi internet atau alamat server.`);
   }
   const data = (await res.json().catch(() => null)) as unknown;
   if (!res.ok) {
     const message =
-      data &&
-      typeof data === "object" &&
-      "error" in data &&
-      typeof (data as { error?: unknown }).error === "string"
+      data && typeof data === "object" && "error" in data && typeof (data as { error?: unknown }).error === "string"
         ? (data as { error: string }).error
         : `Permintaan gagal (HTTP ${res.status}).`;
-    throw new ApiError(res.status, message);
+    if (res.status === 401) {
+      /* sesi kedaluwarsa/invalid di mana pun -> anggap harus login ulang */
+      setToken("");
+      setCachedUser(null);
+      throw new ApiError("auth", 401, message);
+    }
+    throw new ApiError("server", res.status, message);
   }
-  return data as T;
+  markConnOk();
+  return { status: res.status, data: data as T };
 }
 
-export function login(email: string, password: string): Promise<{ user: SessionUser }> {
-  return request("/api/auth/login", {
-    method: "POST",
-    body: JSON.stringify({ email, password, role: "OWNER" }),
-  });
+/* ============ endpoint auth ============ */
+
+interface AuthResponse {
+  token: string;
+  user: SessionUser;
 }
 
-export function register(payload: RegisterPayload): Promise<RegisterResult> {
-  return request("/api/auth/register", {
+function rememberSession(res: AuthResponse): SessionUser {
+  setToken(res.token);
+  setCachedUser(res.user);
+  return res.user;
+}
+
+export async function registerStore(payload: RegisterPayload): Promise<SessionUser> {
+  const res = await request<AuthResponse>("/api/auth/register", { method: "POST", body: payload });
+  return rememberSession(res.data);
+}
+
+export async function login(email: string, password: string): Promise<SessionUser> {
+  const res = await request<AuthResponse>("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: { email, password },
   });
+  return rememberSession(res.data);
 }
 
 export async function me(): Promise<SessionUser | null> {
-  // 401 simply means "not logged in", not a hard failure.
-  try {
-    const data = await request<{ user: SessionUser | null }>("/api/auth/me");
-    return data.user;
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 401) return null;
-    throw err;
-  }
+  const res = await request<{ user: SessionUser }>("/api/auth/me");
+  setCachedUser(res.data.user);
+  return res.data.user;
 }
 
 export async function logout(): Promise<void> {
   try {
-    await request("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
+    await request("/api/auth/logout", { method: "POST", body: {} });
   } catch {
-    /* best effort - cookie will expire on its own */
+    /* best effort */
   }
+  setToken("");
+  setCachedUser(null);
 }
 
-export function dashboard(monthOffset: number): Promise<DashboardData> {
-  return request(`/api/dashboard?monthOffset=${monthOffset}`);
+export async function health(): Promise<{ ok: boolean; serverTime: string }> {
+  const res = await request<{ ok: boolean; serverTime: string }>("/api/health");
+  return res.data;
+}
+
+/* ============ endpoint data ============ */
+
+export async function bootstrap(): Promise<{ user: SessionUser; data: BootstrapData; serverTime: string }> {
+  const res = await request<{ user: SessionUser; data: BootstrapData; serverTime: string }>("/api/bootstrap");
+  return res.data;
+}
+
+export async function putRecord(entity: SyncEntity, record: Record<string, unknown>): Promise<void> {
+  const id = String(record.id ?? "");
+  await request(`/api/data/${entity}/${encodeURIComponent(id)}`, { method: "PUT", body: record });
+}
+
+export async function deleteRecord(entity: SyncEntity, id: string): Promise<void> {
+  await request(`/api/data/${entity}/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function importData(data: BootstrapData): Promise<number> {
+  const res = await request<{ ok: boolean; imported: number }>("/api/import", { method: "POST", body: { data } });
+  return res.data.imported ?? 0;
 }
