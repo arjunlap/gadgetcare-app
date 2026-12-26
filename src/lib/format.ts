@@ -4,10 +4,10 @@ export function formatIDR(n: number): string {
   return `${neg ? "-" : ""}Rp ${abs.toLocaleString("id-ID")}`;
 }
 
-export function formatMonth(iso: string): string {
+export function formatMonth(iso: string, locale = "id-ID"): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+  return d.toLocaleDateString(locale, { month: "long", year: "numeric" });
 }
 
 export function formatDate(iso: string): string {
