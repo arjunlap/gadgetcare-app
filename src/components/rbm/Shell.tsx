@@ -1,16 +1,23 @@
 import { useState } from "react";
 import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Cloud,
+  CloudOff,
   Home,
   Menu,
   Moon,
+  RefreshCw,
   Settings,
   Sun,
+  TriangleAlert,
   Users,
   Wallet,
   Warehouse,
   Wrench,
 } from "lucide-react";
 import { useLang } from "../../lib/i18n";
+import { useSyncState, type SyncState } from "../../lib/sync";
 import { GCMark } from "./GCMark";
 
 export type ViewKey = "dashboard" | "service" | "kas" | "items" | "customers" | "settings";
@@ -24,10 +31,29 @@ const MENU: { key: ViewKey; icon: typeof Home; id: string; en: string }[] = [
   { key: "settings", icon: Settings, id: "Pengaturan", en: "Settings" },
 ];
 
+function syncChipStyle(s: SyncState): { bg: string; fg: string; label: string; icon: typeof Cloud } {
+  switch (s.status) {
+    case "syncing":
+      return { bg: "rgba(32,107,196,.15)", fg: "#206bc4", label: "Sinkron", icon: RefreshCw };
+    case "ok":
+      return { bg: "rgba(47,158,68,.15)", fg: "#2b8a3e", label: "Tersinkron", icon: Cloud };
+    case "offline":
+      return { bg: "rgba(102,115,130,.15)", fg: "#667382", label: s.pending > 0 ? `${s.pending} tertunda` : "Offline", icon: CloudOff };
+    case "error":
+      return { bg: "rgba(214,57,57,.15)", fg: "#c92a2a", label: "Gagal sinkron", icon: TriangleAlert };
+    case "unconfigured":
+      return { bg: "rgba(102,115,130,.15)", fg: "#667382", label: "Mode lokal", icon: Cloud };
+    default:
+      return s.pending > 0
+        ? { bg: "rgba(245,159,0,.15)", fg: "#e8590c", label: `${s.pending} tertunda`, icon: ArrowUpFromLine }
+        : { bg: "rgba(102,115,130,.12)", fg: "#667382", label: "Lokal", icon: ArrowDownToLine };
+  }
+}
+
 /**
  * Shell aplikasi setelah login — replika AppShell web asli:
- * topbar (menu hamburger + nama user + bahasa + tema + avatar)
- * dan sidebar drawer bergaya t-sidebar (brand GC + menu modul).
+ * topbar (menu hamburger + nama user + bahasa + tema + status sinkron
+ * + avatar) dan sidebar drawer bergaya t-sidebar (brand GC + menu modul).
  * Konten modul dirender oleh App sesuai view aktif.
  */
 export default function Shell({
@@ -40,6 +66,7 @@ export default function Shell({
   children: (view: ViewKey) => React.ReactNode;
 }) {
   const { t, lang, setLang } = useLang();
+  const sync = useSyncState();
   const [view, setView] = useState<ViewKey>("dashboard");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(
@@ -61,6 +88,9 @@ export default function Shell({
     user.role === "OWNER"
       ? t("Administrator", "Administrator")
       : user.role.charAt(0) + user.role.slice(1).toLowerCase();
+
+  const chip = syncChipStyle(sync);
+  const ChipIcon = chip.icon;
 
   return (
     <div className="flex h-full" style={{ background: "var(--rbm-bg)", color: "var(--rbm-text)" }}>
@@ -106,7 +136,7 @@ export default function Shell({
           </button>
         </nav>
         <div className="px-4 py-3 text-[11px]" style={{ color: "var(--rbm-muted)" }}>
-          Copyright © 2026 GadgetCare
+          Copyright © 2026 GadgetCare · v0.1.3
         </div>
       </aside>
 
@@ -128,6 +158,19 @@ export default function Shell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {/* Chip status sinkronisasi */}
+            <button
+              className="t-btn !h-8 !max-w-[150px] !px-2.5 !text-[12px]"
+              style={{ background: chip.bg, color: chip.fg, border: `1px solid ${chip.fg}33` }}
+              onClick={() => go("settings")}
+              title={sync.message || t("Status sinkronisasi", "Sync status")}
+            >
+              <ChipIcon
+                size={14}
+                className={sync.status === "syncing" ? "animate-spin" : undefined}
+              />
+              <span className="truncate">{chip.label}</span>
+            </button>
             <div className="flex items-center gap-1">
               <button
                 className={`t-btn !h-8 !px-2.5 !text-[12.5px] ${lang === "id" ? "!bg-[#206bc4] !text-white" : ""}`}
