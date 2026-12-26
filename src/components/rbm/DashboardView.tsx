@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, DollarSign, Smartphone, Wrench } from "lucide-react";
+import { ChevronDown, DollarSign, Smartphone, TriangleAlert, Wrench } from "lucide-react";
 import { useLang } from "../../lib/i18n";
 import { listItems, listKas, listServices, type ServiceStatus } from "../../lib/local-db";
 import { formatIDR, formatMonth } from "../../lib/format";
 
 /**
  * Dashboard — replika dashboard-view web asli (kartu t-card, tabel ringkasan
- * keuangan, kartu status & aset, tabel Note Service) dengan data lokal offline.
+ * keuangan, kartu status & aset, tabel Note Service) ditambah:
+ * grafik laba 6 bulan, peringatan stok menipis, dan tagihan belum lunas.
+ * Data lokal offline, tersinkron bila server tersedia.
  */
 export default function DashboardView() {
   const { t, lang } = useLang();
@@ -22,20 +24,20 @@ export default function DashboardView() {
     return () => window.removeEventListener("focus", refresh);
   }, [refresh]);
 
-  /* Data bulan terpilih (bulan ini / bulan lalu) */
+  /* Data bulan terpilih (bulan ini / bulan lalu / dst.) */
   const month = useMemo(() => {
     const d = new Date();
     d.setMonth(d.getMonth() + offset);
     return new Date(d.getFullYear(), d.getMonth(), 1);
   }, [offset]);
 
-  const inMonth = (iso: string) => {
+  const inMonth = (iso: string, ref: Date) => {
     const d = new Date(iso);
-    return d.getFullYear() === month.getFullYear() && d.getMonth() === month.getMonth();
+    return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth();
   };
 
   const data = useMemo(() => {
-    const kas = listKas().filter((k) => inMonth(k.createdAt));
+    const kas = listKas().filter((k) => inMonth(k.createdAt, month));
     const masuk = kas.filter((k) => k.kind === "IN").reduce((s, k) => s + k.amount, 0);
     const keluar = kas.filter((k) => k.kind === "OUT").reduce((s, k) => s + k.amount, 0);
 
@@ -48,9 +50,26 @@ export default function DashboardView() {
       perangkat: sumType("DEVICE"),
     };
 
-    return { masuk, keluar, profit: masuk - keluar, services: listServices(), asset };
+    const services = listServices();
+    const unpaid = services.filter((s) => !s.paid && s.cost > 0 && s.status !== "BATAL" && s.status !== "REFUND");
+    const unpaidTotal = unpaid.reduce((s, x) => s + Math.max(0, x.cost - x.downPayment), 0);
+    const lowStock = items.filter((i) => i.minStock > 0 && i.stock <= i.minStock);
+
+    /* Laba 6 bulan terakhir (dari kas) */
+    const months: { label: string; profit: number }[] = [];
+    for (let m = 5; m >= 0; m--) {
+      const ref = new Date();
+      ref.setDate(1);
+      ref.setMonth(ref.getMonth() - m);
+      const ks = listKas().filter((k) => inMonth(k.createdAt, ref));
+      const inT = ks.filter((k) => k.kind === "IN").reduce((s, k) => s + k.amount, 0);
+      const outT = ks.filter((k) => k.kind === "OUT").reduce((s, k) => s + k.amount, 0);
+      months.push({ profit: inT - outT, label: ref.toLocaleDateString(lang === "en" ? "en-US" : "id-ID", { month: "short" }) });
+    }
+
+    return { masuk, keluar, profit: masuk - keluar, services, asset, unpaid, unpaidTotal, lowStock, months };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offset, tick]);
+  }, [offset, tick, lang]);
 
   const summary: Record<ServiceStatus, number> = useMemo(() => {
     const sum: Record<ServiceStatus, number> = {
@@ -61,6 +80,7 @@ export default function DashboardView() {
   }, [data.services]);
 
   const notes = data.services.slice(0, 10);
+  const maxProfit = Math.max(...data.months.map((m) => Math.abs(m.profit)), 1);
 
   return (
     <div>
@@ -81,24 +101,18 @@ export default function DashboardView() {
               className="t-card absolute left-0 top-[calc(100%+6px)] z-10 w-48 py-1"
               style={{ boxShadow: "0 8px 30px rgba(0,0,0,.3)" }}
             >
-              <button
-                className="t-menu-link"
-                onClick={() => {
-                  setOffset(0);
-                  setFilterOpen(false);
-                }}
-              >
-                {t("Bulan ini", "This Month")}
-              </button>
-              <button
-                className="t-menu-link"
-                onClick={() => {
-                  setOffset(-1);
-                  setFilterOpen(false);
-                }}
-              >
-                {t("Bulan lalu", "Last Month")}
-              </button>
+              {[0, -1, -2].map((o) => (
+                <button
+                  key={o}
+                  className="t-menu-link"
+                  onClick={() => {
+                    setOffset(o);
+                    setFilterOpen(false);
+                  }}
+                >
+                  {o === 0 ? t("Bulan ini", "This Month") : o === -1 ? t("Bulan lalu", "Last Month") : t("2 bulan lalu", "2 Months Ago")}
+                </button>
+              ))}
             </div>
           ) : null}
         </div>
@@ -134,6 +148,15 @@ export default function DashboardView() {
                     {formatIDR(data.keluar)}
                   </td>
                 </tr>
+                <tr>
+                  <td>{t("Belum lunas", "Unpaid bills")}</td>
+                  <td className="t-num" style={{ textAlign: "right", color: "#e8590c" }}>
+                    {formatIDR(data.unpaidTotal)}
+                    <span className="ml-1 text-[11px]" style={{ color: "var(--rbm-muted)" }}>
+                      ({data.unpaid.length})
+                    </span>
+                  </td>
+                </tr>
                 <tr style={{ fontWeight: 700 }}>
                   <td>{t("PROFIT", "NET PROFIT")}</td>
                   <td className="t-num" style={{ textAlign: "right", color: "var(--c-pos)" }}>
@@ -142,6 +165,36 @@ export default function DashboardView() {
                 </tr>
               </tbody>
             </table>
+          </div>
+        </div>
+
+        {/* Grafik laba 6 bulan */}
+        <div className="t-card p-4">
+          <div className="t-card-title mb-3">{t("Laba 6 Bulan Terakhir", "Net Profit — Last 6 Months")}</div>
+          <div className="flex h-28 items-end justify-between gap-2">
+            {data.months.map((m, i) => {
+              const h = Math.max(4, Math.round((Math.abs(m.profit) / maxProfit) * 100));
+              const pos = m.profit >= 0;
+              return (
+                <div key={i} className="flex min-w-0 flex-1 flex-col items-center gap-1">
+                  <span className="t-num text-[10px]" style={{ color: pos ? "var(--c-pos)" : "var(--c-neg)" }}>
+                    {m.profit >= 0 ? "" : "-"}
+                    {Math.abs(m.profit) >= 1_000_000 ? `${(m.profit / 1_000_000).toFixed(1)}jt` : Math.abs(m.profit)}
+                  </span>
+                  <div
+                    className="w-full max-w-[28px] rounded-t"
+                    style={{
+                      height: `${h}%`,
+                      background: pos ? "linear-gradient(180deg,#4d9eff,#206bc4)" : "linear-gradient(180deg,#e87373,#c92a2a)",
+                      minHeight: 4,
+                    }}
+                  />
+                  <span className="text-[10.5px]" style={{ color: "var(--rbm-muted)" }}>
+                    {m.label}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -193,6 +246,32 @@ export default function DashboardView() {
                 </div>
               </div>
             ))}
+          </div>
+
+          {/* Stok menipis */}
+          <div className="t-card p-4">
+            <div className="t-card-title mb-3">{t("Stok Menipis", "Low Stock")}</div>
+            {data.lowStock.length === 0 ? (
+              <p className="text-[13px]" style={{ color: "var(--rbm-muted)" }}>
+                {t("Semua stok aman.", "All stock levels are safe.")}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-2">
+                {data.lowStock.slice(0, 5).map((i) => (
+                  <div key={i.id} className="flex items-center gap-3 text-[13.5px]">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-md" style={{ background: "rgba(245,159,0,.15)" }}>
+                      <TriangleAlert size={17} color="#e8590c" />
+                    </span>
+                    <div className="min-w-0 flex-1 truncate">
+                      {i.name}
+                      <div className="text-[11px]" style={{ color: "var(--rbm-muted)" }}>
+                        {t("sisa", "left")} {i.stock} {i.unit} · {t("min", "min")} {i.minStock}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
