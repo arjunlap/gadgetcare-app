@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  ArrowDownToLine,
   ArrowUpFromLine,
   Cloud,
   CloudOff,
@@ -10,14 +9,13 @@ import {
   RefreshCw,
   Settings,
   Sun,
-  TriangleAlert,
   Users,
   Wallet,
   Warehouse,
   Wrench,
 } from "lucide-react";
 import { useLang } from "../../lib/i18n";
-import { useSyncState, type SyncState } from "../../lib/sync";
+import { useConnState, type ConnState } from "../../lib/api";
 import { GCMark } from "./GCMark";
 
 export type ViewKey = "dashboard" | "service" | "kas" | "items" | "customers" | "settings";
@@ -31,28 +29,27 @@ const MENU: { key: ViewKey; icon: typeof Home; id: string; en: string }[] = [
   { key: "settings", icon: Settings, id: "Pengaturan", en: "Settings" },
 ];
 
-function syncChipStyle(s: SyncState): { bg: string; fg: string; label: string; icon: typeof Cloud } {
+function connChipStyle(s: ConnState): { bg: string; fg: string; label: string; icon: typeof Cloud } {
   switch (s.status) {
-    case "syncing":
-      return { bg: "rgba(32,107,196,.15)", fg: "#206bc4", label: "Sinkron", icon: RefreshCw };
+    case "checking":
+      return { bg: "rgba(32,107,196,.15)", fg: "#206bc4", label: "Menyambung", icon: RefreshCw };
     case "ok":
-      return { bg: "rgba(47,158,68,.15)", fg: "#2b8a3e", label: "Tersinkron", icon: Cloud };
-    case "offline":
-      return { bg: "rgba(102,115,130,.15)", fg: "#667382", label: s.pending > 0 ? `${s.pending} tertunda` : "Offline", icon: CloudOff };
-    case "error":
-      return { bg: "rgba(214,57,57,.15)", fg: "#c92a2a", label: "Gagal sinkron", icon: TriangleAlert };
-    case "unconfigured":
-      return { bg: "rgba(102,115,130,.15)", fg: "#667382", label: "Mode lokal", icon: Cloud };
-    default:
       return s.pending > 0
         ? { bg: "rgba(245,159,0,.15)", fg: "#e8590c", label: `${s.pending} tertunda`, icon: ArrowUpFromLine }
-        : { bg: "rgba(102,115,130,.12)", fg: "#667382", label: "Lokal", icon: ArrowDownToLine };
+        : { bg: "rgba(47,158,68,.15)", fg: "#2b8a3e", label: "Online", icon: Cloud };
+    default:
+      return {
+        bg: "rgba(214,57,57,.15)",
+        fg: "#c92a2a",
+        label: s.pending > 0 ? `Offline · ${s.pending} tertunda` : "Offline",
+        icon: CloudOff,
+      };
   }
 }
 
 /**
  * Shell aplikasi setelah login — replika AppShell web asli:
- * topbar (menu hamburger + nama user + bahasa + tema + status sinkron
+ * topbar (menu hamburger + nama user + bahasa + tema + status koneksi
  * + avatar) dan sidebar drawer bergaya t-sidebar (brand GC + menu modul).
  * Konten modul dirender oleh App sesuai view aktif.
  */
@@ -66,7 +63,7 @@ export default function Shell({
   children: (view: ViewKey) => React.ReactNode;
 }) {
   const { t, lang, setLang } = useLang();
-  const sync = useSyncState();
+  const conn = useConnState();
   const [view, setView] = useState<ViewKey>("dashboard");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(
@@ -89,7 +86,7 @@ export default function Shell({
       ? t("Administrator", "Administrator")
       : user.role.charAt(0) + user.role.slice(1).toLowerCase();
 
-  const chip = syncChipStyle(sync);
+  const chip = connChipStyle(conn);
   const ChipIcon = chip.icon;
 
   return (
@@ -136,7 +133,7 @@ export default function Shell({
           </button>
         </nav>
         <div className="px-4 py-3 text-[11px]" style={{ color: "var(--rbm-muted)" }}>
-          Copyright © 2026 GadgetCare · v0.1.3
+          Copyright © 2026 GadgetCare · v0.1.4
         </div>
       </aside>
 
@@ -163,11 +160,11 @@ export default function Shell({
               className="t-btn !h-8 !max-w-[150px] !px-2.5 !text-[12px]"
               style={{ background: chip.bg, color: chip.fg, border: `1px solid ${chip.fg}33` }}
               onClick={() => go("settings")}
-              title={sync.message || t("Status sinkronisasi", "Sync status")}
+              title={conn.message || t("Status koneksi server", "Server connection status")}
             >
               <ChipIcon
                 size={14}
-                className={sync.status === "syncing" ? "animate-spin" : undefined}
+                className={conn.status === "checking" ? "animate-spin" : undefined}
               />
               <span className="truncate">{chip.label}</span>
             </button>
