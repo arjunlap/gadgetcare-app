@@ -10,7 +10,7 @@ const ROLES = ["OWNER", "CASHIER", "TECHNICIAN", "WAREHOUSE"] as const;
 
 /**
  * Halaman login — replika web asli (login-view.tsx), autentikasi ke
- * GadgetCare Server (full online). Token sesi disimpan di perangkat.
+ * server web GadgetCare (full online). Akun & data sama dengan web.
  */
 export default function LoginView({
   onLogin,
@@ -70,8 +70,8 @@ export default function LoginView({
             <p className="t-login-title">{t("Selamat datang kembali di GadgetCare", "Welcome back to GadgetCare")}</p>
             <p className="t-login-desc">
               {t(
-                "Satu akun untuk Owner, Kasir, dan Teknisi — antrean servis, kas, dan laporan bengkel Anda selalu sinkron di semua perangkat lewat server GadgetCare.",
-                "One account for Owner, Cashier, and Technician — your shop's service queue, cash, and reports stay in sync across devices via your GadgetCare server.",
+                "Satu akun untuk Owner, Kasir, dan Teknisi — gunakan akun web GadgetCare Anda; antrean servis, kas, dan laporan bengkel selalu sinkron dengan web di semua perangkat.",
+                "One account for Owner, Cashier, and Technician — use your GadgetCare web account; your shop's service queue, cash, and reports stay in sync with the web on every device.",
               )}
             </p>
             <button type="button" className="t-btn t-btn-yellow" style={{ minWidth: 166, justifyContent: "center" }} onClick={goSignup}>
@@ -164,8 +164,8 @@ export default function LoginView({
                   onClick={() =>
                     setError(
                       t(
-                        "Lupa kata sandi? Hubungi admin server GadgetCare Anda, atau daftar akun baru dengan email lain.",
-                        "Forgot password? Ask your GadgetCare server admin, or register a new account with another email.",
+                        "Lupa kata sandi? Gunakan menu lupa kata sandi di web GadgetCare, atau hubungi admin toko Anda.",
+                        "Forgot password? Use the forgot-password option on the GadgetCare web app, or contact your store admin.",
                       ),
                     )
                   }
