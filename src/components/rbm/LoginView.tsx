@@ -1,16 +1,16 @@
 import { useState } from "react";
 import { Eye, EyeOff, UserPlus } from "lucide-react";
 import { useLang } from "../../lib/i18n";
-import { login } from "../../lib/local-db";
+import { login } from "../../lib/api";
+import { getServerUrl } from "../../lib/config";
 import { AuthIllustration } from "./AuthIllustration";
 import { GCMark } from "./GCMark";
 
 const ROLES = ["OWNER", "CASHIER", "TECHNICIAN", "WAREHOUSE"] as const;
 
 /**
- * Halaman login — replika web asli (login-view.tsx) dengan autentikasi
- * offline lokal (localStorage). Tampilan 2-panel identik: di layar sempit
- * panel sambutan disembunyikan, hanya form yang tampil.
+ * Halaman login — replika web asli (login-view.tsx), autentikasi ke
+ * GadgetCare Server (full online). Token sesi disimpan di perangkat.
  */
 export default function LoginView({
   onLogin,
@@ -27,21 +27,27 @@ export default function LoginView({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  const serverHost = (() => {
+    try {
+      return new URL(getServerUrl()).host;
+    } catch {
+      return getServerUrl();
+    }
+  })();
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
     setLoading(true);
     try {
-      const res = login(email, password);
-      if ("error" in res) {
-        setError(res.error);
+      const user = await login(email, password);
+      if (user.role !== role) {
+        setError(t(`Akun ini terdaftar sebagai ${user.role}.`, `This account is registered as ${user.role}.`));
         return;
       }
-      if (res.user.role !== role) {
-        setError(t(`Akun ini terdaftar sebagai ${res.user.role}.`, `This account is registered as ${res.user.role}.`));
-        return;
-      }
-      onLogin(res.user);
+      onLogin(user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Gagal masuk.", "Sign-in failed."));
     } finally {
       setLoading(false);
     }
@@ -64,8 +70,8 @@ export default function LoginView({
             <p className="t-login-title">{t("Selamat datang kembali di GadgetCare", "Welcome back to GadgetCare")}</p>
             <p className="t-login-desc">
               {t(
-                "Satu akun untuk Owner, Kasir, dan Teknisi — antrean servis, kas, dan laporan bengkel Anda tersinkron otomatis di semua perangkat.",
-                "One account for Owner, Cashier, and Technician — your shop's service queue, cash, and reports stay in sync across devices.",
+                "Satu akun untuk Owner, Kasir, dan Teknisi — antrean servis, kas, dan laporan bengkel Anda selalu sinkron di semua perangkat lewat server GadgetCare.",
+                "One account for Owner, Cashier, and Technician — your shop's service queue, cash, and reports stay in sync across devices via your GadgetCare server.",
               )}
             </p>
             <button type="button" className="t-btn t-btn-yellow" style={{ minWidth: 166, justifyContent: "center" }} onClick={goSignup}>
@@ -76,7 +82,10 @@ export default function LoginView({
           <div className="p-4">
             <div className="t-login-inner">
               <form onSubmit={submit} className="w-full px-6 py-8 sm:px-8">
-                <h2 className="mb-4 text-center text-[20px] font-bold">{t("Masuk ke akun Anda", "Login to your account")}</h2>
+                <h2 className="mb-1 text-center text-[20px] font-bold">{t("Masuk ke akun Anda", "Login to your account")}</h2>
+                <p className="mb-4 text-center text-[12px]" style={{ color: "var(--rbm-muted)" }}>
+                  {t("Server", "Server")}: <span className="font-medium">{serverHost}</span>
+                </p>
 
                 <label className="t-label" htmlFor="login-email">
                   {t("Alamat Email", "Email address")}
@@ -155,8 +164,8 @@ export default function LoginView({
                   onClick={() =>
                     setError(
                       t(
-                        "Mode offline: pemulihan akun dilakukan lewat menu Pengaturan > Hapus data lokal, lalu daftar ulang.",
-                        "Offline mode: recover via Settings > Reset local data, then register again.",
+                        "Lupa kata sandi? Hubungi admin server GadgetCare Anda, atau daftar akun baru dengan email lain.",
+                        "Forgot password? Ask your GadgetCare server admin, or register a new account with another email.",
                       ),
                     )
                   }
