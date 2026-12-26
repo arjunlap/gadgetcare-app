@@ -752,3 +752,53 @@ export function factoryReset(): void {
   }
   patchSyncMeta({ lastPullAt: null, lastSyncOkAt: null, lastError: "" });
 }
+
+/* =================== migrasi ke server (dipakai remote-store) ===================
+   v0.1.4 pindah ke mode FULL ONLINE: data lama v0.1.3 di perangkat
+   diunggah sekali ke server lewat /api/import, lalu cermin lokal
+   dibersihkan. Fungsi di bawah hanya membantu proses itu. */
+
+export function readBuckets(): Record<string, Record<string, unknown>[]> {
+  return {
+    service: read<Record<string, unknown>[]>(K.services, []),
+    customer: read<Record<string, unknown>[]>(K.customers, []),
+    item: read<Record<string, unknown>[]>(K.items, []),
+    kas: read<Record<string, unknown>[]>(K.kas, []),
+    movement: read<Record<string, unknown>[]>(K.movements, []),
+  };
+}
+
+export function hasLocalData(): boolean {
+  const b = readBuckets();
+  return Object.values(b).some((list) => list.some((r) => r && r.deleted !== true));
+}
+
+export interface LocalExport {
+  service: Record<string, unknown>[];
+  customer: Record<string, unknown>[];
+  item: Record<string, unknown>[];
+  kas: Record<string, unknown>[];
+  movement: Record<string, unknown>[];
+}
+
+export function exportAllForImport(): LocalExport {
+  const b = readBuckets();
+  return {
+    service: b.service.filter((r) => r && r.deleted !== true),
+    customer: b.customer.filter((r) => r && r.deleted !== true),
+    item: b.item.filter((r) => r && r.deleted !== true),
+    kas: b.kas.filter((r) => r && r.deleted !== true),
+    movement: b.movement.filter((r) => r && r.deleted !== true),
+  };
+}
+
+/** Bersihkan cermin data lokal + outbox (akun & sesi tidak disentuh). */
+export function wipeLocalMirror(): void {
+  for (const key of [K.services, K.customers, K.items, K.movements, K.kas, K.outbox]) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      /* ignore */
+    }
+  }
+}
