@@ -1,20 +1,35 @@
 import { useState } from "react";
+import { CloudDownload, LogIn, RefreshCw, Trash2, Wifi } from "lucide-react";
 import { useLang } from "../../lib/i18n";
 import { factoryReset, getSession, hasAccounts } from "../../lib/local-db";
+import { login as serverLogin, me } from "../../lib/api";
+import { getServerUrl, setServerUrl } from "../../lib/config";
+import { setAutoSync, syncNow, useSyncState } from "../../lib/sync";
+import { formatDateTime } from "../../lib/format";
 import { GCMark } from "./GCMark";
 
-const APP_VERSION = "0.1.2";
+const APP_VERSION = "0.1.3";
 
 /**
  * Pengaturan — replika gaya halaman auth web asli (t-auth-shell / t-auth-card):
- * bahasa, tema, kelola data lokal, dan informasi aplikasi.
+ * akun, Server & Sinkronisasi (URL server, login server, sinkron manual /
+ * otomatis), bahasa, tema, kelola data lokal, dan informasi aplikasi.
  */
 export default function SettingsView({ onLogout }: { onLogout: () => void }) {
   const { t, lang, setLang } = useLang();
+  const sync = useSyncState();
   const [theme, setTheme] = useState<"dark" | "light">(
     document.documentElement.classList.contains("dark") ? "dark" : "light",
   );
   const [resetDone, setResetDone] = useState(false);
+  const [url, setUrl] = useState(getServerUrl());
+  const [urlSaved, setUrlSaved] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState("");
+  const [svEmail, setSvEmail] = useState("");
+  const [svPass, setSvPass] = useState("");
+  const [svMsg, setSvMsg] = useState("");
+  const [svBusy, setSvBusy] = useState(false);
 
   const toggleTheme = (next: "dark" | "light") => {
     setTheme(next);
@@ -23,6 +38,51 @@ export default function SettingsView({ onLogout }: { onLogout: () => void }) {
 
   const user = getSession();
 
+  const saveUrl = () => {
+    const v = setServerUrl(url);
+    setUrl(v);
+    setUrlSaved(true);
+    setTestResult("");
+    window.setTimeout(() => setUrlSaved(false), 2500);
+    void syncNow(false);
+  };
+
+  const testConn = async () => {
+    const base = getServerUrl();
+    if (!base) {
+      setTestResult(t("Isi alamat server dulu.", "Fill the server address first."));
+      return;
+    }
+    setTesting(true);
+    setTestResult("");
+    try {
+      const u = await me();
+      setTestResult(
+        u
+          ? t(`Terhubung — masuk sebagai ${u.name || u.email}`, `Connected — signed in as ${u.name || u.email}`)
+          : t("Server terjangkau — belum masuk (login di bawah).", "Server reachable — not signed in (login below)."),
+      );
+    } catch {
+      setTestResult(t("Server tidak bisa dihubungi.", "Server could not be reached."));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const doServerLogin = async () => {
+    setSvMsg("");
+    setSvBusy(true);
+    try {
+      const { user: u } = await serverLogin(svEmail, svPass);
+      setSvMsg(t(`Masuk server sebagai ${u.name || u.email}. Sesi sinkron aktif.`, `Signed in to server as ${u.name || u.email}. Sync session active.`));
+      void syncNow(false);
+    } catch (err) {
+      setSvMsg(err instanceof Error ? err.message : t("Gagal masuk ke server.", "Failed to sign in to server."));
+    } finally {
+      setSvBusy(false);
+    }
+  };
+
   const reset = () => {
     if (!window.confirm(t("Hapus semua data lokal (servis, kas, gudang, pelanggan)? Akun tidak terhapus.", "Delete all local data (service, cash, warehouse, customers)? Accounts are kept."))) {
       return;
@@ -30,6 +90,27 @@ export default function SettingsView({ onLogout }: { onLogout: () => void }) {
     factoryReset();
     setResetDone(true);
     window.setTimeout(() => setResetDone(false), 3000);
+  };
+
+  const statusLine = () => {
+    switch (sync.status) {
+      case "unconfigured":
+        return t("Mode lokal — data hanya di perangkat ini.", "Local mode — data stays on this device only.");
+      case "offline":
+        return t("Perangkat offline — perubahan menunggu di antrean.", "Device offline — changes queued.");
+      case "syncing":
+        return t("Menyinkronkan...", "Syncing...");
+      case "ok":
+        return sync.lastSyncAt
+          ? `${t("Terakhir sinkron", "Last sync")}: ${formatDateTime(sync.lastSyncAt)}`
+          : t("Sinkron berhasil.", "Sync succeeded.");
+      case "error":
+        return sync.message;
+      default:
+        return sync.pending > 0
+          ? `${sync.pending} ${t("perubahan menunggu sinkron", "changes waiting to sync")}`
+          : t("Siap sinkron.", "Ready to sync.");
+    }
   };
 
   return (
@@ -58,6 +139,125 @@ export default function SettingsView({ onLogout }: { onLogout: () => void }) {
             <button className="t-btn t-btn-outline mt-3 w-full" style={{ justifyContent: "center" }} onClick={onLogout}>
               {t("Keluar dari akun", "Sign out")}
             </button>
+          </div>
+
+          {/* Server & Sinkronisasi */}
+          <div className="t-card mt-4 p-4">
+            <div className="t-card-title mb-1">{t("Server & Sinkronisasi", "Server & Sync")}</div>
+            <p className="mb-3 text-[12.5px]" style={{ color: "var(--rbm-muted)" }}>
+              {t(
+                "Data selalu tersimpan di perangkat (aman offline). Saat online, perubahan dikirim otomatis ke server dan data dari perangkat lain ditarik. Butuh endpoint /api/sync/push & /api/sync/pull — panduan ada di folder server-sync/ repo.",
+                "Data always stays on the device (safe offline). When online, changes are pushed to the server automatically and data from other devices is pulled. Requires /api/sync/push & /api/sync/pull endpoints — see server-sync/ in the repo.",
+              )}
+            </p>
+
+            <label className="t-label" htmlFor="srv-url">
+              {t("Alamat server", "Server address")}
+            </label>
+            <input
+              id="srv-url"
+              className="t-input mb-2"
+              placeholder="https://gadgetcare.example.com"
+              inputMode="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+            <div className="mb-3 flex gap-2">
+              <button className="t-btn t-btn-blue flex-1" style={{ justifyContent: "center" }} onClick={saveUrl}>
+                {t("Simpan", "Save")}
+              </button>
+              <button
+                className="t-btn t-btn-outline flex-1"
+                style={{ justifyContent: "center" }}
+                onClick={() => void testConn()}
+                disabled={testing}
+              >
+                <Wifi size={15} />
+                {testing ? t("Menguji...", "Testing...") : t("Uji koneksi", "Test")}
+              </button>
+            </div>
+            {urlSaved ? (
+              <p className="mb-2 text-[12.5px]" style={{ color: "var(--c-pos)" }}>
+                {t("Alamat server disimpan.", "Server address saved.")}
+              </p>
+            ) : null}
+            {testResult ? (
+              <p className="mb-3 text-[12.5px]" style={{ color: "var(--rbm-muted)" }}>
+                {testResult}
+              </p>
+            ) : null}
+
+            {/* Status sinkron */}
+            <div className="mb-3 rounded border px-3 py-2 text-[13px]" style={{ borderColor: "var(--rbm-border)" }}>
+              <div className="flex items-center justify-between gap-2">
+                <span>{statusLine()}</span>
+                {sync.pending > 0 ? (
+                  <span className="t-num text-[12px]" style={{ color: "#e8590c" }}>
+                    {sync.pending} {t("tertunda", "pending")}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                className="t-btn t-btn-blue flex-1"
+                style={{ justifyContent: "center" }}
+                onClick={() => void syncNow(true)}
+                disabled={sync.status === "syncing"}
+              >
+                <RefreshCw size={15} className={sync.status === "syncing" ? "animate-spin" : undefined} />
+                {t("Sinkronkan sekarang", "Sync now")}
+              </button>
+              <button
+                className={`t-btn flex-1 ${sync.auto ? "t-btn-teal" : "t-btn-outline"}`}
+                style={{ justifyContent: "center" }}
+                onClick={() => setAutoSync(!sync.auto)}
+                title={t("Sinkron otomatis saat online", "Auto sync when online")}
+              >
+                <CloudDownload size={15} />
+                {sync.auto ? t("Otomatis: ON", "Auto: ON") : t("Otomatis: OFF", "Auto: OFF")}
+              </button>
+            </div>
+
+            {/* Login ke server (sesi cookie utk sinkron) */}
+            <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--rbm-border)" }}>
+              <div className="t-card-title mb-2">{t("Masuk ke server", "Sign in to server")}</div>
+              <p className="mb-2 text-[12px]" style={{ color: "var(--rbm-muted)" }}>
+                {t(
+                  "Gunakan akun OWNER di web GadgetCare agar sinkron berjalan dengan sesi Anda.",
+                  "Use your OWNER account from the GadgetCare web so sync runs with your session.",
+                )}
+              </p>
+              <input
+                className="t-input mb-2"
+                placeholder={t("Email", "Email")}
+                inputMode="email"
+                value={svEmail}
+                onChange={(e) => setSvEmail(e.target.value)}
+              />
+              <input
+                className="t-input mb-2"
+                type="password"
+                placeholder={t("Kata sandi", "Password")}
+                value={svPass}
+                onChange={(e) => setSvPass(e.target.value)}
+              />
+              <button
+                className="t-btn t-btn-outline w-full"
+                style={{ justifyContent: "center" }}
+                onClick={() => void doServerLogin()}
+                disabled={svBusy || !svEmail || !svPass || !getServerUrl()}
+              >
+                <LogIn size={15} />
+                {svBusy ? t("Memproses...", "Working...") : t("Masuk Server", "Sign in to server")}
+              </button>
+              {svMsg ? (
+                <p className="mt-2 text-[12.5px]" style={{ color: "var(--rbm-muted)" }}>
+                  {svMsg}
+                </p>
+              ) : null}
+            </div>
           </div>
 
           {/* Bahasa & tema */}
@@ -105,8 +305,8 @@ export default function SettingsView({ onLogout }: { onLogout: () => void }) {
             <div className="t-card-title mb-3">{t("Data & Penyimpanan", "Data & Storage")}</div>
             <p className="mb-3 text-[13px]" style={{ color: "var(--rbm-muted)" }}>
               {t(
-                "Mode offline — semua data (akun, servis, kas, gudang, pelanggan) tersimpan langsung di perangkat ini dan bekerja tanpa internet.",
-                "Offline mode — all data (accounts, service, cash, warehouse, customers) is stored on this device and works without internet.",
+                "Semua data (akun, servis, kas, gudang, pelanggan) tersimpan di perangkat ini dan bekerja tanpa internet. Reset menghapus data lokal di perangkat ini saja — data yang sudah tersinkron ke server tetap ada di server.",
+                "All data (accounts, service, cash, warehouse, customers) is stored on this device and works without internet. Reset only clears data on this device — data already synced to the server remains there.",
               )}
             </p>
             <button
@@ -115,6 +315,7 @@ export default function SettingsView({ onLogout }: { onLogout: () => void }) {
               onClick={reset}
               disabled={!hasAccounts()}
             >
+              <Trash2 size={15} />
               {t("Hapus Data Lokal", "Reset Local Data")}
             </button>
             {resetDone ? (
@@ -143,6 +344,10 @@ export default function SettingsView({ onLogout }: { onLogout: () => void }) {
               <div className="flex justify-between gap-3">
                 <span style={{ color: "var(--rbm-muted)" }}>{t("Desain", "Design")}</span>
                 <span className="font-medium">RBM — {t("identik web", "identical to web")}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span style={{ color: "var(--rbm-muted)" }}>{t("Sinkron", "Sync")}</span>
+                <span className="font-medium">{t("Offline-first + server", "Offline-first + server")}</span>
               </div>
             </div>
           </div>
