@@ -7,8 +7,9 @@ import {
   deleteCustomer,
   listCustomers,
   updateCustomer,
+  useStoreVersion,
   type Customer,
-} from "../../lib/local-db";
+} from "../../lib/remote-store";
 import { formatDate } from "../../lib/format";
 
 /**
@@ -26,8 +27,8 @@ export default function CustomersView() {
   const [formError, setFormError] = useState("");
 
   const load = () => setRows(listCustomers(search));
-  useEffect(load, []);
-  useEffect(load, [search]);
+  const sv = useStoreVersion();
+  useEffect(load, [search, sv]);
 
   const openCreate = () => {
     setEditing(null);
