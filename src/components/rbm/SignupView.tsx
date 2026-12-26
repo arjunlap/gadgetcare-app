@@ -5,7 +5,8 @@ import { getServerUrl } from "../../lib/config";
 import { GCMark } from "./GCMark";
 
 /** Halaman daftar — replika gaya auth web asli (t-auth-shell),
- *  akun OWNER dibuat di GadgetCare Server (full online). */
+ *  akun OWNER dibuat di server web GadgetCare (full online).
+ *  Field mengikuti API server web: username, email, password. */
 export default function SignupView({
   onRegistered,
   goLogin,
@@ -14,6 +15,7 @@ export default function SignupView({
   goLogin: () => void;
 }) {
   const { t } = useLang();
+  const [username, setUsername] = useState("");
   const [storeName, setStoreName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -32,6 +34,16 @@ export default function SignupView({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    const uname = username.trim();
+    if (!/^[a-zA-Z0-9._-]{3,}$/.test(uname)) {
+      setError(
+        t(
+          "Username minimal 3 karakter (huruf, angka, titik, garis).",
+          "Username must be at least 3 characters (letters, numbers, dot, dash).",
+        ),
+      );
+      return;
+    }
     if (password.length < 4) {
       setError(t("Kata sandi minimal 4 karakter.", "Password must be at least 4 characters."));
       return;
@@ -42,7 +54,7 @@ export default function SignupView({
     }
     setLoading(true);
     try {
-      const user = await registerStore({ storeName, email, password });
+      const user = await registerStore({ username: uname, storeName: storeName.trim(), email, password });
       onRegistered(user);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Gagal mendaftar.", "Registration failed."));
@@ -70,14 +82,27 @@ export default function SignupView({
             </p>
             <p className="mb-6 text-center text-[13px]" style={{ color: "var(--rbm-muted)" }}>
               {t(
-                "Akun OWNER dibuat di server — data bengkel Anda langsung tersinkron di semua perangkat.",
-                "The OWNER account is created on the server — your shop data syncs instantly across devices.",
+                "Akun OWNER dibuat di server web GadgetCare — data bengkel Anda langsung tersinkron dengan web di semua perangkat.",
+                "The OWNER account is created on the GadgetCare web server — your shop data syncs with the web instantly.",
               )}
             </p>
 
+            <label className="t-label" htmlFor="reg-username">
+              {t("Username Toko", "Store username")}
+              <span className="t-req">*</span>
+            </label>
+            <input
+              id="reg-username"
+              className="t-input mb-3"
+              type="text"
+              placeholder={t("Contoh: bengkeljaya", "e.g. jayarepair")}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+            />
+
             <label className="t-label" htmlFor="reg-store">
               {t("Nama Toko / Pemilik", "Store / Owner name")}
-              <span className="t-req">*</span>
             </label>
             <input
               id="reg-store"
@@ -86,7 +111,6 @@ export default function SignupView({
               placeholder={t("Contoh: Bengkel Jaya", "e.g. Jaya Repair")}
               value={storeName}
               onChange={(e) => setStoreName(e.target.value)}
-              required
             />
 
             <label className="t-label" htmlFor="reg-email">
