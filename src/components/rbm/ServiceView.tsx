@@ -9,10 +9,11 @@ import {
   markServicePaid,
   setServiceStatus,
   updateService,
+  useStoreVersion,
   type PaymentMethod,
   type Service,
   type ServiceStatus,
-} from "../../lib/local-db";
+} from "../../lib/remote-store";
 import { formatIDR, formatDate } from "../../lib/format";
 
 const STATUSES: ServiceStatus[] = ["ANTRI", "PROSES", "SELESAI", "DIAMBIL", "BATAL", "REFUND"];
@@ -66,8 +67,8 @@ export default function ServiceView() {
   const [formError, setFormError] = useState("");
 
   const load = () => setRows(listServices({ search }));
-  useEffect(load, []);
-  useEffect(load, [search]);
+  const sv = useStoreVersion();
+  useEffect(load, [search, sv]);
 
   const summary = useMemo(() => {
     const sum: Record<ServiceStatus, number> = {
