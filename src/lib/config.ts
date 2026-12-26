@@ -1,4 +1,11 @@
+/* Server default = server web GadgetCare (gadgetcare.vercel.app).
+   Semua data aplikasi (akun, servis, kas, gudang, pelanggan) hidup di
+   server yang sama dengan web, memakai akun yang sama pula.
+   Dapat diganti di Pengaturan bila nanti memakai server sendiri. */
+
 const STORAGE_KEY = "gadgetcare.serverUrl";
+
+export const DEFAULT_SERVER_URL = "https://gadgetcare.vercel.app";
 
 /** Optional build-time default, e.g. VITE_SERVER_URL=https://gadgetcare.vercel.app */
 const ENV_URL: string = (import.meta.env.VITE_SERVER_URL as string | undefined) ?? "";
@@ -13,9 +20,9 @@ export function normalizeServerUrl(raw: string): string {
 /** Stored override (set in Settings) wins over the build-time default. */
 export function getServerUrl(): string {
   try {
-    return normalizeServerUrl(localStorage.getItem(STORAGE_KEY) || ENV_URL);
+    return normalizeServerUrl(localStorage.getItem(STORAGE_KEY) || ENV_URL || DEFAULT_SERVER_URL);
   } catch {
-    return normalizeServerUrl(ENV_URL);
+    return normalizeServerUrl(ENV_URL || DEFAULT_SERVER_URL);
   }
 }
 
