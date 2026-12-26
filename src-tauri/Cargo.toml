@@ -1,6 +1,6 @@
 [package]
 name = "gadgetcare-app"
-version = "0.1.1"
+version = "0.1.2"
 description = "GadgetCare shell app - native login/register/dashboard, web modules embedded"
 authors = ["GadgetCare"]
 edition = "2021"
