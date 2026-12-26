@@ -1,3 +1,6 @@
+/* Design system RBM (tampilan web asli) — @import WAJIB paling atas */
+@import "./styles/rbm.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -9,7 +12,6 @@ body,
 }
 
 body {
-  @apply bg-base font-sans text-slate-200 antialiased;
   user-select: none;
   overscroll-behavior: none;
 }
