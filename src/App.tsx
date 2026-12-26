@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLang } from "./lib/i18n";
 import { getSession, logout as dbLogout, type SessionUser } from "./lib/local-db";
+import { initSync, syncNow } from "./lib/sync";
 import LoginView from "./components/rbm/LoginView";
 import SignupView from "./components/rbm/SignupView";
 import Shell, { type ViewKey } from "./components/rbm/Shell";
@@ -19,7 +20,8 @@ type Route = "boot" | "auth" | "auth-signup" | "app";
  * UI direplikasi dari desain web asli (design system RBM) dan dirender
  * sepenuhnya dari bundle aplikasi, tanpa memuat halaman web.
  * Data (akun, servis, kas, gudang, pelanggan) tersimpan di perangkat
- * (localStorage) melalui lib/local-db.ts.
+ * (localStorage) melalui lib/local-db.ts dan disinkronkan ke server
+ * (lib/sync.ts) saat online — offline-first.
  */
 export default function App() {
   const { t } = useLang();
@@ -29,10 +31,13 @@ export default function App() {
   useEffect(() => {
     // Tema default mengikuti web asli: gelap.
     document.documentElement.classList.add("dark");
+    // Mesin sinkronisasi (push/pull otomatis saat online).
+    initSync();
     const session = getSession();
     if (session) {
       setUser(session);
       setRoute("app");
+      void syncNow(false);
     } else {
       setRoute("auth");
     }
