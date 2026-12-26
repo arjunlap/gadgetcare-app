@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useLang } from "../../lib/i18n";
-import { registerStore } from "../../lib/local-db";
+import { registerStore } from "../../lib/api";
+import { getServerUrl } from "../../lib/config";
 import { GCMark } from "./GCMark";
 
-/** Halaman daftar — replika gaya auth web asli (t-auth-shell), akun OWNER lokal offline. */
+/** Halaman daftar — replika gaya auth web asli (t-auth-shell),
+ *  akun OWNER dibuat di GadgetCare Server (full online). */
 export default function SignupView({
   onRegistered,
   goLogin,
@@ -19,7 +21,15 @@ export default function SignupView({
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  function submit(e: React.FormEvent) {
+  const serverHost = (() => {
+    try {
+      return new URL(getServerUrl()).host;
+    } catch {
+      return getServerUrl();
+    }
+  })();
+
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
     if (password.length < 4) {
@@ -32,12 +42,10 @@ export default function SignupView({
     }
     setLoading(true);
     try {
-      const res = registerStore({ storeName, email, password });
-      if ("error" in res) {
-        setError(res.error);
-        return;
-      }
-      onRegistered(res.user);
+      const user = await registerStore({ storeName, email, password });
+      onRegistered(user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Gagal mendaftar.", "Registration failed."));
     } finally {
       setLoading(false);
     }
@@ -57,10 +65,13 @@ export default function SignupView({
         <div className="t-auth-card">
           <form className="w-full px-6 py-8 sm:px-8" onSubmit={submit}>
             <h1 className="mb-1 text-center text-[20px] font-bold">{t("Daftar Akun Baru", "Create new account")}</h1>
+            <p className="mb-1 text-center text-[12px]" style={{ color: "var(--rbm-muted)" }}>
+              {t("Server", "Server")}: <span className="font-medium">{serverHost}</span>
+            </p>
             <p className="mb-6 text-center text-[13px]" style={{ color: "var(--rbm-muted)" }}>
               {t(
-                "Satu langkah — data disimpan langsung di perangkat ini (mode offline).",
-                "One step — data is stored on this device (offline mode).",
+                "Akun OWNER dibuat di server — data bengkel Anda langsung tersinkron di semua perangkat.",
+                "The OWNER account is created on the server — your shop data syncs instantly across devices.",
               )}
             </p>
 
