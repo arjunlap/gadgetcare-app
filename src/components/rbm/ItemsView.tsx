@@ -8,10 +8,11 @@ import {
   listItems,
   listMovements,
   updateItem,
+  useStoreVersion,
   type Item,
   type ItemType,
   type StockKind,
-} from "../../lib/local-db";
+} from "../../lib/remote-store";
 import { formatIDR, formatDateTime } from "../../lib/format";
 
 const TABS: { key: ItemType | "ALL"; id: string; en: string }[] = [
@@ -56,8 +57,8 @@ export default function ItemsView() {
   const [histFor, setHistFor] = useState<Item | null>(null);
 
   const load = () => setRows(listItems({ search }));
-  useEffect(load, []);
-  useEffect(load, [search]);
+  const sv = useStoreVersion();
+  useEffect(load, [search, sv]);
 
   const visible = useMemo(() => {
     let v = tab === "ALL" ? rows : rows.filter((r) => r.type === tab);
