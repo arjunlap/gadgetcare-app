@@ -2,14 +2,14 @@ import { useState } from "react";
 import { CloudCog, RefreshCw, Server } from "lucide-react";
 import { useLang } from "../../lib/i18n";
 import { health } from "../../lib/api";
-import { getServerUrl, normalizeServerUrl, setServerUrl } from "../../lib/config";
+import { DEFAULT_SERVER_URL, getServerUrl, normalizeServerUrl, setServerUrl } from "../../lib/config";
 import { GCMark } from "./GCMark";
 
 /**
- * Layar pertama mode FULL ONLINE — memasangkan aplikasi ke GadgetCare
- * Server. Tampil memakai gaya auth web asli (t-auth-shell / t-auth-card).
- * Dipanggil saat alamat server belum diisi, atau saat server tidak
- * terjangkau saat aplikasi dibuka (dengan pesan kesalahan).
+ * Layar koneksi — memasangkan aplikasi ke server web GadgetCare
+ * (default: gadgetcare.vercel.app). Tampil memakai gaya auth web asli
+ * (t-auth-shell / t-auth-card). Dipanggil bila server tidak terjangkau
+ * saat aplikasi dibuka, atau alamat server diubah di Pengaturan.
  */
 export default function ServerSetupView({
   onConnected,
@@ -19,7 +19,7 @@ export default function ServerSetupView({
   initialError?: string;
 }) {
   const { t } = useLang();
-  const [url, setUrl] = useState(getServerUrl());
+  const [url, setUrl] = useState(() => getServerUrl() || DEFAULT_SERVER_URL);
   const [error, setError] = useState(initialError);
   const [okMsg, setOkMsg] = useState("");
   const [testing, setTesting] = useState(false);
@@ -77,8 +77,8 @@ export default function ServerSetupView({
               <h1 className="text-[20px] font-bold">{t("Sambungkan ke Server", "Connect to Server")}</h1>
               <p className="text-[13px]" style={{ color: "var(--rbm-muted)" }}>
                 {t(
-                  "Mode full online — semua data (servis, kas, gudang, pelanggan) tersimpan di server GadgetCare Anda dan selalu sinkron di semua perangkat.",
-                  "Full online mode — all data (services, cash, warehouse, customers) is stored on your GadgetCare server and always in sync across devices.",
+                  "Mode full online — semua data (servis, kas, gudang, pelanggan) tersimpan di server web GadgetCare yang sama dan selalu sinkron di semua perangkat.",
+                  "Full online mode — all data (services, cash, warehouse, customers) lives on the same GadgetCare web server and stays in sync across devices.",
                 )}
               </p>
             </div>
@@ -92,7 +92,7 @@ export default function ServerSetupView({
               className="t-input mb-2"
               type="url"
               inputMode="url"
-              placeholder="https://gc.domainanda.com"
+              placeholder={DEFAULT_SERVER_URL}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               autoComplete="url"
@@ -101,8 +101,8 @@ export default function ServerSetupView({
               <Server size={14} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
                 {t(
-                  "Jalankan GadgetCare Server (folder server/ di repo): node server.mjs, Docker, Railway, atau Render. Panduan lengkap ada di server/README.md.",
-                  "Run the GadgetCare Server (server/ folder in the repo): node server.mjs, Docker, Railway, or Render. Full guide in server/README.md.",
+                  "Default: server web GadgetCare (gadgetcare.vercel.app). Masuk dengan akun web Anda — data web dan aplikasi otomatis sama.",
+                  "Default: the GadgetCare web server (gadgetcare.vercel.app). Sign in with your web account — web and app data are automatically the same.",
                 )}
               </span>
             </div>
