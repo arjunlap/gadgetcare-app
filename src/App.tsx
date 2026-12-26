@@ -1,127 +1,62 @@
 import { useCallback, useEffect, useState } from "react";
-import { clearServerUrl, getServerUrl, setServerUrl } from "./lib/config";
-import { logout, me, type SessionUser } from "./lib/api";
-import Login from "./pages/Login";
-import Register from "./pages/Register";
-import Dashboard from "./pages/Dashboard";
+import { getServerUrl } from "./lib/config";
 import Settings from "./pages/Settings";
-import WebViewOverlay from "./components/WebViewOverlay";
 
-type View = "boot" | "setup" | "login" | "register" | "dashboard" | "settings";
+type View = "boot" | "setup" | "open";
 
-function BootScreen() {
+function BootScreen({ text }: { text: string }) {
   return (
     <div className="flex min-h-full items-center justify-center">
       <div className="flex flex-col items-center gap-3">
         <div className="flex h-14 w-14 animate-pulse items-center justify-center rounded-2xl bg-gradient-to-br from-accent2 to-accent text-2xl font-black text-slate-900">
           G
         </div>
-        <p className="text-sm text-slate-400">Menghubungkan ke server...</p>
+        <p className="text-sm text-slate-400">{text}</p>
       </div>
     </div>
   );
 }
 
+/**
+ * Thin launcher shell.
+ *
+ * First run  : asks for the GadgetCare web server URL (once, stored locally).
+ * After that : the ORIGINAL GadgetCare web UI is loaded directly in the
+ * window (window.location.replace), so login, dashboard and every module
+ * (POS/Repair/Warehouse/Reports) look and behave exactly like the web app
+ * - no custom wrapper UI, session cookies stay first-party.
+ */
 export default function App() {
   const [view, setView] = useState<View>("boot");
-  const [user, setUser] = useState<SessionUser | null>(null);
   const [serverUrl, setServerUrlState] = useState("");
-  const [loginEmail, setLoginEmail] = useState("");
-  const [web, setWeb] = useState<{ url: string; title: string } | null>(null);
 
   useEffect(() => {
-    const url = getServerUrl();
-    setServerUrlState(url);
+    if (getServerUrl()) {
+      setView("open");
+    } else {
+      setView("setup");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (view !== "open") return;
+    const url = serverUrl || getServerUrl();
     if (!url) {
       setView("setup");
       return;
     }
-    me()
-      .then((u) => {
-        setUser(u);
-        setView(u ? "dashboard" : "login");
-      })
-      .catch(() => setView("login"));
+    const t = window.setTimeout(() => window.location.replace(url), 80);
+    return () => window.clearTimeout(t);
+  }, [view, serverUrl]);
+
+  const openServer = useCallback((url: string) => {
+    setServerUrlState(url); // URL already persisted by Settings.save()
+    setView("open");
   }, []);
 
-  const saveServer = useCallback((url: string) => {
-    setServerUrl(url);
-    setServerUrlState(url);
-    setView("login");
-  }, []);
-
-  const resetServer = useCallback(() => {
-    clearServerUrl();
-    setServerUrlState("");
-    setView("setup");
-  }, []);
-
-  const openWeb = useCallback((path: string, title: string) => {
-    setWeb({ url: `${getServerUrl()}${path}`, title });
-  }, []);
-
-  const onLogout = useCallback(async () => {
-    await logout();
-    setUser(null);
-    setView("login");
-  }, []);
-
-  if (web) {
-    return (
-      <WebViewOverlay url={web.url} title={web.title} onClose={() => setWeb(null)} />
-    );
+  if (view === "setup") {
+    return <Settings mode="setup" currentUrl={serverUrl} onSave={openServer} />;
   }
 
-  switch (view) {
-    case "boot":
-      return <BootScreen />;
-    case "setup":
-      return <Settings mode="setup" currentUrl={serverUrl} onSave={saveServer} />;
-    case "login":
-      return (
-        <Login
-          initialEmail={loginEmail}
-          onLoggedIn={(u) => {
-            setUser(u);
-            setView("dashboard");
-          }}
-          goRegister={() => setView("register")}
-          goSettings={() => setView("settings")}
-        />
-      );
-    case "register":
-      return (
-        <Register
-          onDone={(email) => {
-            setLoginEmail(email);
-            setView("login");
-          }}
-          goLogin={() => setView("login")}
-          goSettings={() => setView("settings")}
-        />
-      );
-    case "settings":
-      return (
-        <Settings
-          mode="settings"
-          currentUrl={serverUrl}
-          onSave={saveServer}
-          onReset={resetServer}
-          goBack={() => setView(user ? "dashboard" : "login")}
-        />
-      );
-    case "dashboard":
-      if (!user) return <BootScreen />;
-      return (
-        <Dashboard
-          user={user}
-          serverUrl={serverUrl}
-          onLogout={() => void onLogout()}
-          onOpenWeb={openWeb}
-          goSettings={() => setView("settings")}
-        />
-      );
-    default:
-      return <BootScreen />;
-  }
+  return <BootScreen text={view === "open" ? "Membuka GadgetCare..." : "Menghubungkan..."} />;
 }
