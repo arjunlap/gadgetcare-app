@@ -1,62 +1,104 @@
 import { useCallback, useEffect, useState } from "react";
-import { getServerUrl } from "./lib/config";
-import Settings from "./pages/Settings";
+import { useLang } from "./lib/i18n";
+import { getSession, logout as dbLogout, type SessionUser } from "./lib/local-db";
+import LoginView from "./components/rbm/LoginView";
+import SignupView from "./components/rbm/SignupView";
+import Shell, { type ViewKey } from "./components/rbm/Shell";
+import DashboardView from "./components/rbm/DashboardView";
+import ServiceView from "./components/rbm/ServiceView";
+import KasView from "./components/rbm/KasView";
+import ItemsView from "./components/rbm/ItemsView";
+import CustomersView from "./components/rbm/CustomersView";
+import SettingsView from "./components/rbm/SettingsView";
+import { GCMark } from "./components/rbm/GCMark";
 
-type View = "boot" | "setup" | "open";
-
-function BootScreen({ text }: { text: string }) {
-  return (
-    <div className="flex min-h-full items-center justify-center">
-      <div className="flex flex-col items-center gap-3">
-        <div className="flex h-14 w-14 animate-pulse items-center justify-center rounded-2xl bg-gradient-to-br from-accent2 to-accent text-2xl font-black text-slate-900">
-          G
-        </div>
-        <p className="text-sm text-slate-400">{text}</p>
-      </div>
-    </div>
-  );
-}
+type Route = "boot" | "auth" | "auth-signup" | "app";
 
 /**
- * Thin launcher shell.
- *
- * First run  : asks for the GadgetCare web server URL (once, stored locally).
- * After that : the ORIGINAL GadgetCare web UI is loaded directly in the
- * window (window.location.replace), so login, dashboard and every module
- * (POS/Repair/Warehouse/Reports) look and behave exactly like the web app
- * - no custom wrapper UI, session cookies stay first-party.
+ * Aplikasi native GadgetCare — 100% offline.
+ * UI direplikasi dari desain web asli (design system RBM) dan dirender
+ * sepenuhnya dari bundle aplikasi, tanpa memuat halaman web.
+ * Data (akun, servis, kas, gudang, pelanggan) tersimpan di perangkat
+ * (localStorage) melalui lib/local-db.ts.
  */
 export default function App() {
-  const [view, setView] = useState<View>("boot");
-  const [serverUrl, setServerUrlState] = useState("");
+  const { t } = useLang();
+  const [route, setRoute] = useState<Route>("boot");
+  const [user, setUser] = useState<SessionUser | null>(null);
 
   useEffect(() => {
-    if (getServerUrl()) {
-      setView("open");
+    // Tema default mengikuti web asli: gelap.
+    document.documentElement.classList.add("dark");
+    const session = getSession();
+    if (session) {
+      setUser(session);
+      setRoute("app");
     } else {
-      setView("setup");
+      setRoute("auth");
     }
   }, []);
 
-  useEffect(() => {
-    if (view !== "open") return;
-    const url = serverUrl || getServerUrl();
-    if (!url) {
-      setView("setup");
-      return;
-    }
-    const t = window.setTimeout(() => window.location.replace(url), 80);
-    return () => window.clearTimeout(t);
-  }, [view, serverUrl]);
-
-  const openServer = useCallback((url: string) => {
-    setServerUrlState(url); // URL already persisted by Settings.save()
-    setView("open");
+  const onLogin = useCallback((u: { id: string; email: string; name: string; role: string }) => {
+    setUser(u as SessionUser);
+    setRoute("app");
   }, []);
 
-  if (view === "setup") {
-    return <Settings mode="setup" currentUrl={serverUrl} onSave={openServer} />;
+  const onLogout = useCallback(() => {
+    dbLogout();
+    setUser(null);
+    setRoute("auth");
+  }, []);
+
+  const renderView = useCallback(
+    (view: ViewKey) => {
+      switch (view) {
+        case "dashboard":
+          return <DashboardView />;
+        case "service":
+          return <ServiceView />;
+        case "kas":
+          return <KasView />;
+        case "items":
+          return <ItemsView />;
+        case "customers":
+          return <CustomersView />;
+        case "settings":
+          return <SettingsView onLogout={onLogout} />;
+        default:
+          return null;
+      }
+    },
+    [onLogout],
+  );
+
+  if (route === "boot") {
+    return (
+      <div className="flex h-full items-center justify-center" style={{ background: "var(--rbm-bg)" }}>
+        <div className="flex flex-col items-center gap-3">
+          <GCMark size={56} />
+          <div
+            className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
+            style={{ borderColor: "var(--rbm-link)", borderTopColor: "transparent" }}
+          />
+          <p className="text-sm" style={{ color: "var(--rbm-muted)" }}>
+            {t("Memuat GadgetCare...", "Loading GadgetCare...")}
+          </p>
+        </div>
+      </div>
+    );
   }
 
-  return <BootScreen text={view === "open" ? "Membuka GadgetCare..." : "Menghubungkan..."} />;
+  if (route === "auth") {
+    return <LoginView onLogin={onLogin} goSignup={() => setRoute("auth-signup")} />;
+  }
+
+  if (route === "auth-signup") {
+    return <SignupView onRegistered={onLogin} goLogin={() => setRoute("auth")} />;
+  }
+
+  return (
+    <Shell user={user!} onLogout={onLogout}>
+      {renderView}
+    </Shell>
+  );
 }
