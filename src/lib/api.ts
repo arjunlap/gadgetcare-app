@@ -1,11 +1,15 @@
 /* ============================================================
-   Klien API GadgetCare — MODE FULL ONLINE (v0.1.4).
-   Server adalah sumber kebenaran data. Semua request memakai
-   Authorization: Bearer <token> (token disimpan di localStorage),
-   sehingga tidak tergantung cookie/SameSite dan aman di semua
-   platform webview (Windows/macOS/Linux/Android).
+   Klien API GadgetCare — MODE FULL ONLINE via SERVER WEB (v0.1.5).
+   Server = server yang sama dengan web GadgetCare
+   (default: https://gadgetcare.vercel.app) — akun & data yang sama.
 
-   Kontrak server: lihat server/README.md di repo.
+   Autentikasi memakai cookie sesi server (mis. rbm_session):
+   - Cookie ditangkap dari header Set-Cookie respons, disimpan di
+     localStorage, dan dikirim kembali pada setiap permintaan.
+   - Permintaan dikirim lewat jembatan HTTP native (command Rust
+     `api_fetch`, reqwest) sehingga tidak terkena CORS webview dan
+     berperilaku sama di Windows/macOS/Linux/Android.
+   - Di browser (vite dev) memakai fetch biasa sebagai fallback.
    ============================================================ */
 
 import { useEffect, useState } from "react";
@@ -17,22 +21,14 @@ export interface SessionUser {
   name: string;
   role: string;
   storeName?: string;
+  username?: string;
 }
 
 export interface RegisterPayload {
-  storeName: string;
+  username: string;
+  storeName?: string;
   email: string;
   password: string;
-}
-
-export type SyncEntity = "service" | "customer" | "item" | "kas" | "movement";
-
-export interface BootstrapData {
-  service: Record<string, unknown>[];
-  customer: Record<string, unknown>[];
-  item: Record<string, unknown>[];
-  kas: Record<string, unknown>[];
-  movement: Record<string, unknown>[];
 }
 
 export class ApiError extends Error {
@@ -46,26 +42,100 @@ export class ApiError extends Error {
   }
 }
 
-/* ============ token & sesi (localStorage) ============ */
+/* ============ jembatan HTTP native (Rust) ============ */
 
-const TOKEN_KEY = "gc.server.token";
-const USER_KEY = "gc.server.user";
+interface BridgeResponse {
+  status: number;
+  body: string;
+  set_cookies: string[];
+}
 
-export function getToken(): string {
-  try {
-    return localStorage.getItem(TOKEN_KEY) ?? "";
-  } catch {
-    return "";
+type BridgeInvoke = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: { invoke: BridgeInvoke };
   }
 }
 
-export function setToken(token: string): void {
+export function hasNativeBridge(): boolean {
+  return typeof window !== "undefined" && !!window.__TAURI_INTERNALS__;
+}
+
+async function bridgeFetch(
+  url: string,
+  init?: { method?: string; body?: string; cookie?: string },
+): Promise<BridgeResponse> {
+  if (hasNativeBridge()) {
+    const res = (await window.__TAURI_INTERNALS__!.invoke("api_fetch", {
+      method: init?.method ?? "GET",
+      url,
+      body: init?.body ?? null,
+      cookie: init?.cookie ?? null,
+    })) as BridgeResponse;
+    return {
+      status: res.status,
+      body: res.body ?? "",
+      set_cookies: Array.isArray(res.set_cookies) ? res.set_cookies : [],
+    };
+  }
+  /* fallback browser (mode dev) — cookie dikelola browser sendiri */
+  const res = await fetch(url, {
+    method: init?.method ?? "GET",
+    credentials: "include",
+    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
+    body: init?.body,
+  });
+  const text = await res.text();
+  return { status: res.status, body: text, set_cookies: [] };
+}
+
+/* ============ cookie sesi (localStorage) ============ */
+
+const COOKIE_KEY = "gc.server.cookie";
+const USER_KEY = "gc.server.user";
+
+function readJar(): Record<string, string> {
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    const raw = localStorage.getItem(COOKIE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeJar(jar: Record<string, string>): void {
+  try {
+    if (Object.keys(jar).length === 0) localStorage.removeItem(COOKIE_KEY);
+    else localStorage.setItem(COOKIE_KEY, JSON.stringify(jar));
   } catch {
     /* storage penuh / tidak tersedia */
   }
+}
+
+/** Menyerap header Set-Cookie dari respons ke dalam jar sesi. */
+function absorbSetCookies(setCookies: string[]): void {
+  if (!setCookies?.length) return;
+  const jar = readJar();
+  for (const sc of setCookies) {
+    const first = sc.split(";", 1)[0] ?? "";
+    const eq = first.indexOf("=");
+    if (eq <= 0) continue;
+    const name = first.slice(0, eq).trim();
+    const value = first.slice(eq + 1).trim();
+    if (!name) continue;
+    /* Set-Cookie dengan masa berlaku habis / hapus */
+    if (/expires=Thu,\s*01\s+Jan\s+1970/i.test(sc) || value === "") delete jar[name];
+    else jar[name] = value;
+  }
+  writeJar(jar);
+}
+
+export function getCookieHeader(): string {
+  const jar = readJar();
+  return Object.entries(jar)
+    .map(([k, v]) => `${k}=${v}`)
+    .join("; ");
 }
 
 export function getCachedUser(): SessionUser | null {
@@ -84,6 +154,12 @@ export function setCachedUser(user: SessionUser | null): void {
   } catch {
     /* ignore */
   }
+}
+
+/** Bersihkan sesi (cookie + user cache). */
+export function clearSession(): void {
+  writeJar({});
+  setCachedUser(null);
 }
 
 /* ============ status koneksi (dipakai chip topbar) ============ */
@@ -118,6 +194,11 @@ export function useConnState(): ConnState {
   return s;
 }
 
+export function setConnPending(pending: number): void {
+  conn = { ...conn, pending };
+  connListeners.forEach((f) => f());
+}
+
 function setConn(patch: Partial<ConnState>): void {
   conn = { ...conn, ...patch };
   connListeners.forEach((f) => f());
@@ -137,80 +218,124 @@ export function markConnChecking(): void {
 
 /* ============ request dasar ============ */
 
-interface ApiResponse<T> {
+function safeJson(text: string): unknown {
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+function errorOf(data: unknown, fallback: string): string {
+  if (data && typeof data === "object" && "error" in data) {
+    const e = (data as { error?: unknown }).error;
+    if (typeof e === "string" && e) return e;
+  }
+  return fallback;
+}
+
+interface RawResult<T> {
   status: number;
   data: T;
 }
 
-async function request<T>(path: string, init?: { method?: string; body?: unknown }): Promise<ApiResponse<T>> {
+async function request<T>(path: string, init?: { method?: string; body?: unknown }): Promise<RawResult<T>> {
   const base = getServerUrl();
   if (!base) {
     throw new ApiError("config", 0, "Server belum dikonfigurasi. Isi alamat server terlebih dahulu.");
   }
-  const token = getToken();
-  let res: Response;
+  let res: BridgeResponse;
   try {
-    res = await fetch(`${base}${path}`, {
+    res = await bridgeFetch(`${base}${path}`, {
       method: init?.method ?? "GET",
-      credentials: "omit",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+      cookie: getCookieHeader(),
     });
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
     markConnOffline("Tidak bisa menghubungi server.");
-    throw new ApiError("network", 0, `Tidak bisa menghubungi ${base}. Periksa koneksi internet atau alamat server.`);
+    throw new ApiError("network", 0, `Tidak bisa menghubungi ${base}. Periksa koneksi internet atau alamat server. (${msg})`);
   }
-  const data = (await res.json().catch(() => null)) as unknown;
-  if (!res.ok) {
-    const message =
-      data && typeof data === "object" && "error" in data && typeof (data as { error?: unknown }).error === "string"
-        ? (data as { error: string }).error
-        : `Permintaan gagal (HTTP ${res.status}).`;
-    if (res.status === 401) {
-      /* sesi kedaluwarsa/invalid di mana pun -> anggap harus login ulang */
-      setToken("");
-      setCachedUser(null);
-      throw new ApiError("auth", 401, message);
-    }
-    throw new ApiError("server", res.status, message);
+  const data = safeJson(res.body) as T;
+  absorbSetCookies(res.set_cookies ?? []);
+  if (res.status !== 0) markConnOk();
+  if (res.status === 401) {
+    clearSession();
+    throw new ApiError("auth", 401, errorOf(data, "Sesi berakhir. Silakan masuk kembali."));
   }
-  markConnOk();
-  return { status: res.status, data: data as T };
+  if (res.status < 200 || res.status >= 300) {
+    throw new ApiError("server", res.status, errorOf(data, `Permintaan gagal (HTTP ${res.status}).`));
+  }
+  return { status: res.status, data };
+}
+
+/** Helper umum untuk data layer (remote-store). */
+export async function apiGet<T>(path: string): Promise<T> {
+  return (await request<T>(path)).data;
+}
+
+export async function apiSend<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  return (await request<T>(path, { method: method.toUpperCase(), body })).data;
 }
 
 /* ============ endpoint auth ============ */
 
-interface AuthResponse {
-  token: string;
-  user: SessionUser;
-}
-
-function rememberSession(res: AuthResponse): SessionUser {
-  setToken(res.token);
-  setCachedUser(res.user);
-  return res.user;
-}
-
-export async function registerStore(payload: RegisterPayload): Promise<SessionUser> {
-  const res = await request<AuthResponse>("/api/auth/register", { method: "POST", body: payload });
-  return rememberSession(res.data);
+function normalizeUser(u: Partial<SessionUser> & Record<string, unknown>): SessionUser {
+  const email = String(u.email ?? "");
+  const name = String(u.name ?? u.username ?? (email ? email.split("@")[0] : "Pengguna")) || "Pengguna";
+  return {
+    id: String(u.id ?? ""),
+    email,
+    name,
+    role: String(u.role ?? "OWNER").toUpperCase(),
+    storeName: u.storeName ? String(u.storeName) : undefined,
+    username: u.username ? String(u.username) : undefined,
+  };
 }
 
 export async function login(email: string, password: string): Promise<SessionUser> {
-  const res = await request<AuthResponse>("/api/auth/login", {
+  await request("/api/auth/login", { method: "POST", body: { email, password } });
+  const u = await me();
+  if (!u) throw new ApiError("auth", 401, "Login berhasil tetapi sesi tidak dapat dibaca. Coba lagi.");
+  return u;
+}
+
+export async function registerStore(payload: RegisterPayload): Promise<SessionUser> {
+  await request("/api/auth/register", {
     method: "POST",
-    body: { email, password },
+    body: {
+      username: payload.username,
+      storeName: payload.storeName || payload.username,
+      email: payload.email,
+      password: payload.password,
+    },
   });
-  return rememberSession(res.data);
+  let u: SessionUser | null = null;
+  try {
+    u = await me();
+  } catch {
+    u = null;
+  }
+  if (!u) {
+    throw new ApiError(
+      "auth",
+      401,
+      "Registrasi berhasil. Silakan masuk dengan akun baru Anda.",
+    );
+  }
+  return u;
 }
 
 export async function me(): Promise<SessionUser | null> {
-  const res = await request<{ user: SessionUser }>("/api/auth/me");
-  setCachedUser(res.data.user);
-  return res.data.user;
+  const res = await request<{ user: unknown }>("/api/auth/me");
+  const raw = (res.data && typeof res.data === "object" ? (res.data as { user?: unknown }).user : null) as
+    | Partial<SessionUser>
+    & Record<string, unknown>
+    | null;
+  if (!raw || typeof raw !== "object") return null;
+  const user = normalizeUser(raw);
+  setCachedUser(user);
+  return user;
 }
 
 export async function logout(): Promise<void> {
@@ -219,32 +344,15 @@ export async function logout(): Promise<void> {
   } catch {
     /* best effort */
   }
-  setToken("");
-  setCachedUser(null);
+  clearSession();
 }
 
+/** Uji koneksi: respons apa pun (termasuk 401) berarti server hidup. */
 export async function health(): Promise<{ ok: boolean; serverTime: string }> {
-  const res = await request<{ ok: boolean; serverTime: string }>("/api/health");
-  return res.data;
-}
-
-/* ============ endpoint data ============ */
-
-export async function bootstrap(): Promise<{ user: SessionUser; data: BootstrapData; serverTime: string }> {
-  const res = await request<{ user: SessionUser; data: BootstrapData; serverTime: string }>("/api/bootstrap");
-  return res.data;
-}
-
-export async function putRecord(entity: SyncEntity, record: Record<string, unknown>): Promise<void> {
-  const id = String(record.id ?? "");
-  await request(`/api/data/${entity}/${encodeURIComponent(id)}`, { method: "PUT", body: record });
-}
-
-export async function deleteRecord(entity: SyncEntity, id: string): Promise<void> {
-  await request(`/api/data/${entity}/${encodeURIComponent(id)}`, { method: "DELETE" });
-}
-
-export async function importData(data: BootstrapData): Promise<number> {
-  const res = await request<{ ok: boolean; imported: number }>("/api/import", { method: "POST", body: { data } });
-  return res.data.imported ?? 0;
+  const base = getServerUrl();
+  if (!base) throw new ApiError("config", 0, "Server belum dikonfigurasi.");
+  const res = await bridgeFetch(`${base}/api/auth/me`, { cookie: getCookieHeader() });
+  if (res.status === 0) throw new ApiError("network", 0, "Tidak ada respons dari server.");
+  markConnOk();
+  return { ok: true, serverTime: new Date().toISOString() };
 }
