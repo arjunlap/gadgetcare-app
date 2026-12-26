@@ -14,7 +14,7 @@ import {
 import { formatDateTime } from "../../lib/format";
 import { GCMark } from "./GCMark";
 
-const APP_VERSION = "0.1.4";
+const APP_VERSION = "0.1.5";
 
 /**
  * Pengaturan (mode FULL ONLINE) — akun server, Server & koneksi,
@@ -158,8 +158,8 @@ export default function SettingsView({ onLogout }: { onLogout: () => void }) {
             <div className="t-card-title mb-1">{t("Server & Koneksi", "Server & Connection")}</div>
             <p className="mb-3 text-[12.5px]" style={{ color: "var(--rbm-muted)" }}>
               {t(
-                "Mode full online: semua operasi langsung ke server GadgetCare. Data dari perangkat lain masuk otomatis (diperbarui tiap 30 detik dan setiap kali kembali online).",
-                "Full online mode: every operation goes straight to your GadgetCare server. Data from other devices arrives automatically (refreshed every 30 seconds and whenever the connection returns).",
+                "Mode full online: semua operasi langsung ke server web GadgetCare (gadgetcare.vercel.app) — akun & data sama dengan web. Data dari perangkat lain masuk otomatis (diperbarui tiap 30 detik dan setiap kali kembali online).",
+                "Full online mode: every operation goes straight to the GadgetCare web server (gadgetcare.vercel.app) — same account & data as the web. Data from other devices arrives automatically (refreshed every 30 seconds and whenever the connection returns).",
               )}
             </p>
 
@@ -293,8 +293,8 @@ export default function SettingsView({ onLogout }: { onLogout: () => void }) {
             <div className="t-card-title mb-3">{t("Data & Penyimpanan", "Data & Storage")}</div>
             <p className="mb-3 text-[13px]" style={{ color: "var(--rbm-muted)" }}>
               {t(
-                "Pada mode ini data utama tersimpan di server GadgetCare. Perangkat hanya menyimpan cache singkat dan token sesi. Bersihkan cache tidak memengaruhi data server.",
-                "In this mode the primary data lives on your GadgetCare server. The device only keeps a short-lived cache and the session token. Clearing the cache never touches server data.",
+                "Pada mode ini data utama tersimpan di server web GadgetCare. Perangkat hanya menyimpan cache singkat dan cookie sesi. Bersihkan cache tidak memengaruhi data server.",
+                "In this mode the primary data lives on the GadgetCare web server. The device only keeps a short-lived cache and the session cookie. Clearing the cache never touches server data.",
               )}
             </p>
             <button
