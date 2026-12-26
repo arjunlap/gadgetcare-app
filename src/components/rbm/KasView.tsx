@@ -7,9 +7,10 @@ import {
   KAS_CATEGORIES,
   listKas,
   updateKas,
+  useStoreVersion,
   type KasEntry,
   type KasKind,
-} from "../../lib/local-db";
+} from "../../lib/remote-store";
 import { formatIDR, formatDate, formatMonth } from "../../lib/format";
 
 const MONTH_OPTS = [
@@ -36,8 +37,8 @@ export default function KasView() {
   const [formError, setFormError] = useState("");
 
   const load = () => setRows(listKas({ kind, search }));
-  useEffect(load, []);
-  useEffect(load, [kind, search]);
+  const sv = useStoreVersion();
+  useEffect(load, [kind, search, sv]);
 
   const inMonth = (iso: string) => {
     if (month === "all") return true;
