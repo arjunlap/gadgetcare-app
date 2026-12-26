@@ -1,26 +1,85 @@
-import { useEffect, useState } from "react";
-import { Wallet } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Pencil, Search, Trash2, Wallet } from "lucide-react";
 import { useLang } from "../../lib/i18n";
-import { addKas, kasBalance, listKas } from "../../lib/local-db";
-import { formatIDR, formatDate } from "../../lib/format";
+import {
+  addKas,
+  deleteKas,
+  KAS_CATEGORIES,
+  listKas,
+  updateKas,
+  type KasEntry,
+  type KasKind,
+} from "../../lib/local-db";
+import { formatIDR, formatDate, formatMonth } from "../../lib/format";
+
+const MONTH_OPTS = [
+  { key: 0, id: "Bulan ini", en: "This month" },
+  { key: -1, id: "Bulan lalu", en: "Last month" },
+  { key: -2, id: "2 bulan lalu", en: "2 months ago" },
+  { key: "all" as const, id: "Semua waktu", en: "All time" },
+];
 
 /**
- * Kas — replika kas-view web asli: kartu ringkasan masuk/keluar/saldo,
- * tabel mutasi kas, dan modal tambah transaksi. Data lokal offline.
+ * Kas — mutasi kas fitur penuh: kartu ringkasan masuk/keluar/saldo,
+ * filter bulan + jenis + pencarian, kategori transaksi, ubah & hapus
+ * entri. Pemasukan servis otomatis diberi kategori SERVIS.
  */
 export default function KasView() {
-  const { t } = useLang();
-  const [rows, setRows] = useState(listKas());
-  const [balance, setBalance] = useState(kasBalance());
+  const { t, lang } = useLang();
+  const [rows, setRows] = useState<KasEntry[]>([]);
+  const [month, setMonth] = useState<number | "all">(0);
+  const [kind, setKind] = useState<KasKind | "ALL">("ALL");
+  const [search, setSearch] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
-  const [form, setForm] = useState({ kind: "IN" as "IN" | "OUT", amount: "", note: "" });
+  const [editing, setEditing] = useState<KasEntry | null>(null);
+  const [form, setForm] = useState({ kind: "IN" as KasKind, amount: "", note: "", category: "LAIN" });
   const [formError, setFormError] = useState("");
 
-  const load = () => {
-    setRows(listKas());
-    setBalance(kasBalance());
-  };
+  const load = () => setRows(listKas({ kind, search }));
   useEffect(load, []);
+  useEffect(load, [kind, search]);
+
+  const inMonth = (iso: string) => {
+    if (month === "all") return true;
+    const d = new Date(iso);
+    const ref = new Date();
+    ref.setMonth(ref.getMonth() + month);
+    return d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth();
+  };
+
+  const scoped = useMemo(() => rows.filter((r) => inMonth(r.createdAt)), [rows, month]);
+
+  const balance = useMemo(() => {
+    const inT = scoped.filter((k) => k.kind === "IN").reduce((a, k) => a + k.amount, 0);
+    const outT = scoped.filter((k) => k.kind === "OUT").reduce((a, k) => a + k.amount, 0);
+    return { in: inT, out: outT, balance: inT - outT };
+  }, [scoped]);
+
+  const monthLabel =
+    month === "all"
+      ? t("Semua waktu", "All time")
+      : formatMonth(
+          (() => {
+            const d = new Date();
+            d.setMonth(d.getMonth() + (month as number));
+            return d.toISOString();
+          })(),
+          lang === "en" ? "en-US" : "id-ID",
+        );
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({ kind: "IN", amount: "", note: "", category: "LAIN" });
+    setFormError("");
+    setModalOpen(true);
+  };
+
+  const openEdit = (k: KasEntry) => {
+    setEditing(k);
+    setForm({ kind: k.kind, amount: String(k.amount), note: k.note, category: k.category });
+    setFormError("");
+    setModalOpen(true);
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,8 +89,8 @@ export default function KasView() {
       setFormError(t("Nominal harus lebih dari 0.", "Amount must be greater than 0."));
       return;
     }
-    addKas(form.kind, amount, form.note);
-    setForm({ kind: "IN", amount: "", note: "" });
+    if (editing) updateKas(editing.id, { kind: form.kind, amount, note: form.note, category: form.category });
+    else addKas(form.kind, amount, form.note, { category: form.category });
     setModalOpen(false);
     load();
   };
@@ -39,6 +98,47 @@ export default function KasView() {
   return (
     <div>
       <div className="page-title">{t("Kas", "Cash")}</div>
+
+      {/* Filter bulan + jenis */}
+      <div className="mb-3 flex flex-wrap gap-2">
+        {MONTH_OPTS.map((m) => (
+          <button
+            key={String(m.key)}
+            className={`t-btn !h-8 !px-2.5 !text-[12.5px] ${month === m.key ? "t-btn-blue" : "t-btn-outline"}`}
+            onClick={() => setMonth(m.key)}
+          >
+            {t(m.id, m.en)}
+          </button>
+        ))}
+      </div>
+      <div className="mb-3 flex flex-wrap gap-2">
+        {(
+          [
+            { key: "ALL", id: "Semua", en: "All" },
+            { key: "IN", id: "Masuk", en: "In" },
+            { key: "OUT", id: "Keluar", en: "Out" },
+          ] as const
+        ).map((b) => (
+          <button
+            key={b.key}
+            className={`t-btn !h-8 !px-2.5 !text-[12.5px] ${kind === b.key ? "t-btn-teal" : "t-btn-outline"}`}
+            onClick={() => setKind(b.key)}
+          >
+            {t(b.id, b.en)}
+          </button>
+        ))}
+      </div>
+
+      {/* Pencarian */}
+      <div className="relative mb-3">
+        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "var(--rbm-muted)" }} />
+        <input
+          className="t-input !pl-9"
+          placeholder={t("Cari keterangan/kategori...", "Search note/category...")}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
 
       {/* Ringkasan */}
       <div className="mb-4 grid grid-cols-3 gap-2">
@@ -61,12 +161,12 @@ export default function KasView() {
       </div>
 
       <div className="mb-4 flex items-center justify-between gap-2">
-        <button className="t-btn t-btn-blue" onClick={() => setModalOpen(true)}>
+        <button className="t-btn t-btn-blue" onClick={openCreate}>
           <Wallet size={15} />
           {t("Catat Kas", "Add Entry")}
         </button>
         <span className="text-[12.5px]" style={{ color: "var(--rbm-muted)" }}>
-          {t(`${rows.length} transaksi`, `${rows.length} entries`)}
+          {monthLabel} · {scoped.length} {t("transaksi", "entries")}
         </span>
       </div>
 
@@ -79,20 +179,26 @@ export default function KasView() {
                 <th>{t("KETERANGAN", "NOTE")}</th>
                 <th style={{ textAlign: "right" }}>{t("MASUK", "IN")}</th>
                 <th style={{ textAlign: "right" }}>{t("KELUAR", "OUT")}</th>
+                <th />
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 ? (
+              {scoped.length === 0 ? (
                 <tr>
-                  <td className="t-empty" colSpan={4}>
+                  <td className="t-empty" colSpan={5}>
                     {t("Tidak ada data pada tabel", "No data available in table")}
                   </td>
                 </tr>
               ) : (
-                rows.map((k) => (
+                scoped.map((k) => (
                   <tr key={k.id}>
-                    <td className="whitespace-nowrap text-[13px]">{formatDate(k.createdAt)}</td>
-                    <td className="max-w-[160px] truncate" title={k.note}>
+                    <td className="whitespace-nowrap text-[13px]">
+                      {formatDate(k.createdAt)}
+                      <div className="text-[10.5px]" style={{ color: "var(--rbm-muted)" }}>
+                        {k.category}
+                      </div>
+                    </td>
+                    <td className="max-w-[140px] truncate" title={k.note}>
                       {k.note || "-"}
                     </td>
                     <td className="t-num" style={{ textAlign: "right", color: k.kind === "IN" ? "var(--c-pos)" : "var(--rbm-muted)" }}>
@@ -100,6 +206,33 @@ export default function KasView() {
                     </td>
                     <td className="t-num" style={{ textAlign: "right", color: k.kind === "OUT" ? "var(--c-neg)" : "var(--rbm-muted)" }}>
                       {k.kind === "OUT" ? formatIDR(k.amount) : "-"}
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-1">
+                        <button
+                          className="t-btn t-btn-icon"
+                          style={{ color: "var(--rbm-link)" }}
+                          onClick={() => openEdit(k)}
+                          title={t("Ubah", "Edit")}
+                          aria-label={t("Ubah", "Edit")}
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          className="t-btn t-btn-icon"
+                          style={{ color: "var(--c-neg)" }}
+                          onClick={() => {
+                            if (window.confirm(t("Hapus transaksi ini?", "Delete this entry?"))) {
+                              deleteKas(k.id);
+                              load();
+                            }
+                          }}
+                          title={t("Hapus", "Delete")}
+                          aria-label={t("Hapus", "Delete")}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -109,30 +242,46 @@ export default function KasView() {
         </div>
       </div>
 
-      {/* ===== Modal catat kas ===== */}
+      {/* ===== Modal catat / ubah kas ===== */}
       {modalOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(6,14,26,.55)" }}>
           <div className="t-card w-full max-w-sm">
             <form className="px-6 py-6" onSubmit={submit}>
-              <h2 className="t-card-title mb-4">{t("Catat Kas", "Add Cash Entry")}</h2>
+              <h2 className="t-card-title mb-4">{editing ? t("Ubah Kas", "Edit Entry") : t("Catat Kas", "Add Cash Entry")}</h2>
 
               <label className="t-label">{t("Jenis", "Type")}</label>
               <div className="rbm-btn-group mb-4">
                 <button
                   type="button"
                   className={`rbm-btn ${form.kind === "IN" ? "rbm-teal" : "rbm-dots"}`}
-                  onClick={() => setForm({ ...form, kind: "IN" })}
+                  onClick={() => setForm({ ...form, kind: "IN", category: KAS_CATEGORIES.IN.includes(form.category) ? form.category : "LAIN" })}
                 >
                   {t("Masuk", "In")}
                 </button>
                 <button
                   type="button"
                   className={`rbm-btn ${form.kind === "OUT" ? "rbm-red" : "rbm-dots"}`}
-                  onClick={() => setForm({ ...form, kind: "OUT" })}
+                  onClick={() => setForm({ ...form, kind: "OUT", category: KAS_CATEGORIES.OUT.includes(form.category) ? form.category : "LAIN" })}
                 >
                   {t("Keluar", "Out")}
                 </button>
               </div>
+
+              <label className="t-label" htmlFor="kas-cat">
+                {t("Kategori", "Category")}
+              </label>
+              <select
+                id="kas-cat"
+                className="t-select mb-3"
+                value={form.category}
+                onChange={(e) => setForm({ ...form, category: e.target.value })}
+              >
+                {KAS_CATEGORIES[form.kind].map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
 
               <label className="t-label" htmlFor="kas-amount">
                 {t("Nominal (Rp)", "Amount (Rp)")}
