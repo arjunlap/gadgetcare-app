@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, DollarSign, Smartphone, TriangleAlert, Wrench } from "lucide-react";
 import { useLang } from "../../lib/i18n";
-import { listItems, listKas, listServices, type ServiceStatus } from "../../lib/local-db";
+import { listItems, listKas, listServices, useStoreVersion, type ServiceStatus } from "../../lib/remote-store";
 import { formatIDR, formatMonth } from "../../lib/format";
 
 /**
@@ -17,6 +17,8 @@ export default function DashboardView() {
   const [tick, setTick] = useState(0);
 
   const refresh = useCallback(() => setTick((v) => v + 1), []);
+
+  const sv = useStoreVersion();
 
   useEffect(() => {
     refresh();
@@ -69,7 +71,7 @@ export default function DashboardView() {
 
     return { masuk, keluar, profit: masuk - keluar, services, asset, unpaid, unpaidTotal, lowStock, months };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offset, tick, lang]);
+  }, [offset, tick, lang, sv]);
 
   const summary: Record<ServiceStatus, number> = useMemo(() => {
     const sum: Record<ServiceStatus, number> = {
