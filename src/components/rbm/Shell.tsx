@@ -137,15 +137,15 @@ export default function Shell({
           </button>
         </nav>
         <div className="px-4 py-3 text-[11px]" style={{ color: "var(--rbm-muted)" }}>
-          Copyright © 2026 GadgetCare · v0.1.7
+          Copyright © 2026 GadgetCare · v0.1.8
         </div>
       </aside>
 
       {/* ===== Area utama ===== */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header
-          className="sticky top-0 z-20 flex h-[60px] shrink-0 items-center justify-between gap-3 border-b px-4"
-          style={{ borderColor: "var(--rbm-border)", background: "var(--rbm-bg)" }}
+          className="gc-topbar sticky top-0 z-20 flex h-[60px] shrink-0 items-center justify-between gap-3 border-b px-4"
+          style={{ borderColor: "var(--rbm-border)" }}
         >
           <div className="flex min-w-0 items-center gap-3">
             <button
@@ -207,7 +207,7 @@ export default function Shell({
           </div>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto px-4 py-4">{children(view)}</main>
+        <main className="gc-main min-h-0 flex-1 overflow-y-auto px-4 py-4">{children(view)}</main>
       </div>
     </div>
   );
