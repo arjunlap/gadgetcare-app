@@ -10,6 +10,8 @@ import ServiceView from "./components/rbm/ServiceView";
 import KasView from "./components/rbm/KasView";
 import ItemsView from "./components/rbm/ItemsView";
 import CustomersView from "./components/rbm/CustomersView";
+import ReportsView from "./components/rbm/ReportsView";
+import BillsView from "./components/rbm/BillsView";
 import SettingsView from "./components/rbm/SettingsView";
 import { GCMark } from "./components/rbm/GCMark";
 
@@ -18,7 +20,7 @@ type Route = "boot" | "connect" | "auth" | "app";
 const MIGRATE_ASKED_KEY = "gc.migrate.asked";
 
 /**
- * Aplikasi native GadgetCare — MODE FULL ONLINE (v0.1.6).
+ * Aplikasi native GadgetCare — MODE FULL ONLINE (v0.1.7).
  * Seluruh data hidup di server web GadgetCare (gadgetcare.vercel.app)
  * — akun dan data yang sama dengan web. UI tetap replika desain web
  * asli (design system RBM) yang dirender dari bundle aplikasi.
@@ -122,6 +124,10 @@ export default function App() {
           return <ItemsView />;
         case "customers":
           return <CustomersView />;
+        case "reports":
+          return <ReportsView />;
+        case "bills":
+          return <BillsView />;
         case "settings":
           return <SettingsView onLogout={onLogout} />;
         default:
