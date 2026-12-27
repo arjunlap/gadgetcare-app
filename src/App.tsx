@@ -1,26 +1,44 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useLang } from "./lib/i18n";
 import { ApiError, logout as apiLogout, me, type SessionUser } from "./lib/api";
 import { hasLocalData, initRemote, loadAll, migrateLocalToServer, resetStoreMemory, serverLooksEmpty } from "./lib/remote-store";
-import LoginView from "./components/rbm/LoginView";
 import ServerSetupView from "./components/rbm/ServerSetupView";
-import Shell, { type ViewKey } from "./components/rbm/Shell";
-import DashboardView from "./components/rbm/DashboardView";
-import ServiceView from "./components/rbm/ServiceView";
-import KasView from "./components/rbm/KasView";
-import ItemsView from "./components/rbm/ItemsView";
-import CustomersView from "./components/rbm/CustomersView";
-import ReportsView from "./components/rbm/ReportsView";
-import BillsView from "./components/rbm/BillsView";
-import SettingsView from "./components/rbm/SettingsView";
 import { GCMark } from "./components/rbm/GCMark";
+
+/* v0.1.8: modul dimuat malas (lazy) — bundle awal lebih kecil, boot lebih
+   cepat di perangkat low-end; tiap modul di-split Vite otomatis */
+const LoginView = lazy(() => import("./components/rbm/LoginView"));
+const Shell = lazy(() => import("./components/rbm/Shell"));
+const DashboardView = lazy(() => import("./components/rbm/DashboardView"));
+const ServiceView = lazy(() => import("./components/rbm/ServiceView"));
+const KasView = lazy(() => import("./components/rbm/KasView"));
+const ItemsView = lazy(() => import("./components/rbm/ItemsView"));
+const CustomersView = lazy(() => import("./components/rbm/CustomersView"));
+const ReportsView = lazy(() => import("./components/rbm/ReportsView"));
+const BillsView = lazy(() => import("./components/rbm/BillsView"));
+const SettingsView = lazy(() => import("./components/rbm/SettingsView"));
+
+/* macOS titlebar overlay: butuh ruang tombol lampu lalu lintas */
+const IS_MAC = typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent);
 
 type Route = "boot" | "connect" | "auth" | "app";
 
 const MIGRATE_ASKED_KEY = "gc.migrate.asked";
 
+/** Fallback Suspense — spinner kecil saat chunk modul dimuat. */
+function ChunkFallback() {
+  return (
+    <div className="flex h-full items-center justify-center" style={{ background: "var(--rbm-bg)" }}>
+      <div
+        className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
+        style={{ borderColor: "var(--rbm-link)", borderTopColor: "transparent" }}
+      />
+    </div>
+  );
+}
+
 /**
- * Aplikasi native GadgetCare — MODE FULL ONLINE (v0.1.7).
+ * Aplikasi native GadgetCare — MODE FULL ONLINE (v0.1.8).
  * Seluruh data hidup di server web GadgetCare (gadgetcare.vercel.app)
  * — akun dan data yang sama dengan web. UI tetap replika desain web
  * asli (design system RBM) yang dirender dari bundle aplikasi.
@@ -112,7 +130,7 @@ export default function App() {
   }, []);
 
   const renderView = useCallback(
-    (view: ViewKey) => {
+    (view: "dashboard" | "service" | "kas" | "items" | "customers" | "reports" | "bills" | "settings") => {
       switch (view) {
         case "dashboard":
           return <DashboardView />;
@@ -137,42 +155,50 @@ export default function App() {
     [onLogout],
   );
 
-  if (route === "boot") {
-    return (
-      <div className="flex h-full items-center justify-center" style={{ background: "var(--rbm-bg)" }}>
-        <div className="flex flex-col items-center gap-3">
-          <GCMark size={56} />
-          <div
-            className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
-            style={{ borderColor: "var(--rbm-link)", borderTopColor: "transparent" }}
-          />
-          <p className="text-sm" style={{ color: "var(--rbm-muted)" }}>
-            {t("Menghubungkan ke server...", "Connecting to the server...")}
-          </p>
+  const page = (() => {
+    if (route === "boot") {
+      return (
+        <div className="flex h-full items-center justify-center" style={{ background: "var(--rbm-bg)" }}>
+          <div className="flex flex-col items-center gap-3">
+            <GCMark size={56} />
+            <div
+              className="h-6 w-6 animate-spin rounded-full border-2 border-t-transparent"
+              style={{ borderColor: "var(--rbm-link)", borderTopColor: "transparent" }}
+            />
+            <p className="text-sm" style={{ color: "var(--rbm-muted)" }}>
+              {t("Menghubungkan ke server...", "Connecting to the server...")}
+            </p>
+          </div>
         </div>
-      </div>
-    );
-  }
+      );
+    }
 
-  if (route === "connect") {
+    if (route === "connect") {
+      return (
+        <ServerSetupView
+          initialError={bootError}
+          onConnected={() => {
+            setBootError("");
+            void boot();
+          }}
+        />
+      );
+    }
+
+    if (route === "auth") {
+      return <LoginView onLogin={onLogin} />;
+    }
+
     return (
-      <ServerSetupView
-        initialError={bootError}
-        onConnected={() => {
-          setBootError("");
-          void boot();
-        }}
-      />
+      <Shell user={user!} onLogout={onLogout}>
+        {renderView}
+      </Shell>
     );
-  }
-
-  if (route === "auth") {
-    return <LoginView onLogin={onLogin} />;
-  }
+  })();
 
   return (
-    <Shell user={user!} onLogout={onLogout}>
-      {renderView}
-    </Shell>
+    <div className={IS_MAC ? "gc-mac" : undefined}>
+      <Suspense fallback={<ChunkFallback />}>{page}</Suspense>
+    </div>
   );
 }
