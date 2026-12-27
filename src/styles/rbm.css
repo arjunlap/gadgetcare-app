@@ -580,7 +580,12 @@ body {
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3);
 }
 
-/* Sembunyikan scrollbar seperti web asli */
+/* ============================================================
+   v0.1.8 — POLISH MODERN OS (Windows 11 / macOS Sequoia / Android 15)
+   ============================================================ */
+
+/* Scrollbar: perangkat sentuh tetap tanpa scrollbar seperti web asli;
+   pointer halus (desktop) dapat scrollbar tipis tematik */
 * {
   scrollbar-width: none;
   -ms-overflow-style: none;
@@ -589,4 +594,76 @@ body {
   display: none;
   width: 0;
   height: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  * {
+    scrollbar-width: thin;
+    -ms-overflow-style: auto;
+  }
+  *::-webkit-scrollbar {
+    display: block;
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: rgba(127, 140, 160, 0.35);
+    border-radius: 8px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: rgba(127, 140, 160, 0.55);
+  }
+}
+
+/* Topbar translucent blur konten di belakang (ala macOS/W11), aman dari
+   status bar edge-to-edge Android 15 / Dynamic Island */
+.gc-topbar {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+@supports (backdrop-filter: blur(1px)) {
+  .gc-topbar {
+    background: color-mix(in srgb, var(--rbm-bg) 80%, transparent);
+    backdrop-filter: blur(14px) saturate(1.2);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  }
+}
+
+/* Konten utama aman dari gesture bar Android 15 / home indicator */
+main.gc-main {
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+/* Sidebar: siap transform halus, aman dari gesture bar bawah */
+.t-sidebar {
+  will-change: transform;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Sentuhan terasa native: tekan turun 1px, respon cepat */
+.t-btn {
+  transition:
+    transform 0.06s ease,
+    opacity 0.12s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+.t-btn:active {
+  transform: translateY(1px);
+  opacity: 0.88;
+}
+
+/* Menu sidebar: transisi halus */
+.t-menu-link {
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+/* macOS (titlebar overlay): sisakan ruang tombol lampu lalu lintas */
+.gc-mac .gc-topbar {
+  padding-left: 78px;
+}
+.gc-mac .gc-login-brand {
+  padding-left: 72px;
 }
