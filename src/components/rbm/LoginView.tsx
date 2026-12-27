@@ -109,7 +109,7 @@ export default function LoginView({
 
   return (
     <div className="t-login-shell relative">
-      <span className="t-mobile-only absolute left-4 top-4 z-10">
+      <span className="t-mobile-only gc-login-brand absolute left-4 top-4 z-10">
         <span className="flex h-8 items-center gap-2">
           <GCMark size={32} />
           <span className="text-[15px] font-extrabold" style={{ color: "var(--rbm-text)" }}>
