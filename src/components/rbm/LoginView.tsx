@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Eye, EyeOff, UserPlus } from "lucide-react";
+import { Copy, Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { useLang } from "../../lib/i18n";
 import { login } from "../../lib/api";
 import { getServerUrl } from "../../lib/config";
@@ -8,16 +8,19 @@ import { GCMark } from "./GCMark";
 
 const ROLES = ["OWNER", "CASHIER", "TECHNICIAN", "WAREHOUSE"] as const;
 
+const WEB_SIGNUP_URL = "https://gadgetcare.vercel.app/signup";
+
 /**
  * Halaman login — replika web asli (login-view.tsx), autentikasi ke
  * server web GadgetCare (full online). Akun & data sama dengan web.
+ *
+ * v0.1.6: pendaftaran DIKUNCI di aplikasi (koneksi online memakai token
+ * sesi server). Pembuatan akun OWNER hanya lewat web GadgetCare.
  */
 export default function LoginView({
   onLogin,
-  goSignup,
 }: {
   onLogin: (user: { id: string; email: string; name: string; role: string }) => void;
-  goSignup: () => void;
 }) {
   const { t } = useLang();
   const [email, setEmail] = useState("");
@@ -26,6 +29,7 @@ export default function LoginView({
   const [role, setRole] = useState("OWNER");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const serverHost = (() => {
     try {
@@ -34,6 +38,56 @@ export default function LoginView({
       return getServerUrl();
     }
   })();
+
+  async function copySignupUrl() {
+    try {
+      await navigator.clipboard.writeText(WEB_SIGNUP_URL);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  /** Kotak "pendaftaran dikunci" — dipakai di panel kiri & area mobile. */
+  const registerLockedBox = (compact?: boolean) => (
+    <div
+      className={`rounded px-3 ${compact ? "py-2.5" : "py-3"}`}
+      style={{ background: "rgba(245,159,0,.10)", border: "1px solid rgba(245,159,0,.35)" }}
+    >
+      <div className="flex items-start gap-2">
+        <LockKeyhole size={15} className="mt-0.5 shrink-0" style={{ color: "#e8590c" }} />
+        <div className="min-w-0">
+          <p className="text-[12.5px] font-semibold" style={{ color: "#e8590c" }}>
+            {t("Pendaftaran dikunci", "Registration is locked")}
+          </p>
+          <p className="mt-0.5 text-[11.5px] leading-snug" style={{ color: "var(--rbm-muted)" }}>
+            {t(
+              "Mode online memakai token sesi server — akun OWNER hanya dibuat lewat web GadgetCare, lalu masuk di sini.",
+              "Online mode uses a server session token — OWNER accounts are created on the GadgetCare web, then sign in here.",
+            )}
+          </p>
+          <button
+            type="button"
+            onClick={copySignupUrl}
+            className="t-btn !mt-2 !h-7 !px-2 !text-[11.5px] t-btn-outline"
+            style={{ justifyContent: "center" }}
+            title={WEB_SIGNUP_URL}
+          >
+            <Copy size={12} />
+            <span className="truncate">
+              {copied
+                ? t("Tersalin!", "Copied!")
+                : t("Salin alamat pendaftaran", "Copy sign-up address")}
+            </span>
+          </button>
+          <p className="mt-1 truncate text-[11px]" style={{ color: "var(--rbm-muted)" }}>
+            {WEB_SIGNUP_URL}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -74,9 +128,7 @@ export default function LoginView({
                 "One account for Owner, Cashier, and Technician — use your GadgetCare web account; your shop's service queue, cash, and reports stay in sync with the web on every device.",
               )}
             </p>
-            <button type="button" className="t-btn t-btn-yellow" style={{ minWidth: 166, justifyContent: "center" }} onClick={goSignup}>
-              {t("Daftar", "Register")}
-            </button>
+            {registerLockedBox()}
           </div>
 
           <div className="p-4">
@@ -150,12 +202,7 @@ export default function LoginView({
 
                 <div className="t-divider-or mb-4">{t("atau", "or")}</div>
 
-                <div className="t-mobile-only mb-3">
-                  <button type="button" className="t-btn t-btn-yellow w-full" onClick={goSignup}>
-                    <UserPlus size={15} />
-                    {t("Daftar Akun Baru", "Create new account")}
-                  </button>
-                </div>
+                <div className="t-mobile-only mb-3">{registerLockedBox(true)}</div>
 
                 <button
                   type="button"
