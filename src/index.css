@@ -11,6 +11,34 @@ body,
   height: 100%;
 }
 
+/* ==== v0.1.8 polish modern OS ==== */
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Guard anti-flash: boot selalu gelap, tema terang digambar oleh root app */
+html,
+body {
+  background: #151f2c;
+}
+
+/* Sentuhan terasa native (tanpa delay/highlight di WebView Android/iOS) */
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+/* Navigasi keyboard di desktop tetap jelas */
+:focus-visible {
+  outline: 2px solid #4d9eff;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 body {
   user-select: none;
   overscroll-behavior: none;
@@ -23,4 +51,16 @@ textarea {
 
 button {
   cursor: pointer;
+}
+
+/* Hormati preferensi OS: kurangi gerakan */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
