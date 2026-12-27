@@ -133,7 +133,7 @@ export default function Shell({
           </button>
         </nav>
         <div className="px-4 py-3 text-[11px]" style={{ color: "var(--rbm-muted)" }}>
-          Copyright © 2026 GadgetCare · v0.1.5
+          Copyright © 2026 GadgetCare · v0.1.6
         </div>
       </aside>
 
