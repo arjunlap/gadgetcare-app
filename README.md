@@ -76,6 +76,14 @@ Key points:
   still empty the app offers to upload the old on-device data once
   (Settings → *Unggah Data Lama*).
 - **Two languages** (ID/EN) and **dark/light theme**, same as the web.
+- **Modern-OS polish (v0.1.8)**: instant dark splash (no white flash on boot),
+  lazy-loaded modules (smaller initial bundle, faster start on low-end
+  devices), translucent blurred topbar, themed thin scrollbars on desktop
+  (touch devices keep the web's hidden scrollbars), native-feel press
+  feedback on buttons, `prefers-reduced-motion` support, keyboard
+  `:focus-visible` rings, safe-area padding for Android 15 edge-to-edge /
+  home-indicator, and macOS overlay titlebar (traffic lights integrated,
+  content padded automatically).
 
 ## Repo layout
 
