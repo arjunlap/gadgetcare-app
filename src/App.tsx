@@ -3,7 +3,6 @@ import { useLang } from "./lib/i18n";
 import { ApiError, logout as apiLogout, me, type SessionUser } from "./lib/api";
 import { hasLocalData, initRemote, loadAll, migrateLocalToServer, resetStoreMemory, serverLooksEmpty } from "./lib/remote-store";
 import LoginView from "./components/rbm/LoginView";
-import SignupView from "./components/rbm/SignupView";
 import ServerSetupView from "./components/rbm/ServerSetupView";
 import Shell, { type ViewKey } from "./components/rbm/Shell";
 import DashboardView from "./components/rbm/DashboardView";
@@ -14,17 +13,22 @@ import CustomersView from "./components/rbm/CustomersView";
 import SettingsView from "./components/rbm/SettingsView";
 import { GCMark } from "./components/rbm/GCMark";
 
-type Route = "boot" | "connect" | "auth" | "auth-signup" | "app";
+type Route = "boot" | "connect" | "auth" | "app";
 
 const MIGRATE_ASKED_KEY = "gc.migrate.asked";
 
 /**
- * Aplikasi native GadgetCare — MODE FULL ONLINE (v0.1.5).
+ * Aplikasi native GadgetCare — MODE FULL ONLINE (v0.1.6).
  * Seluruh data hidup di server web GadgetCare (gadgetcare.vercel.app)
  * — akun dan data yang sama dengan web. UI tetap replika desain web
  * asli (design system RBM) yang dirender dari bundle aplikasi.
  * Tanpa koneksi, aplikasi menampilkan status offline dengan antrean
  * pengiriman ulang.
+ *
+ * v0.1.6: PENDAFTARAN DIKUNCI di aplikasi. Koneksi online memakai token
+ * sesi (cookie rbm_session) dari server web, sehingga pembuatan akun
+ * OWNER hanya lewat web GadgetCare (gadgetcare.vercel.app/signup);
+ * aplikasi hanya menerima LOGIN.
  */
 export default function App() {
   const { t } = useLang();
@@ -157,11 +161,7 @@ export default function App() {
   }
 
   if (route === "auth") {
-    return <LoginView onLogin={onLogin} goSignup={() => setRoute("auth-signup")} />;
-  }
-
-  if (route === "auth-signup") {
-    return <SignupView onRegistered={onLogin} goLogin={() => setRoute("auth")} />;
+    return <LoginView onLogin={onLogin} />;
   }
 
   return (
