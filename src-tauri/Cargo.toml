@@ -1,6 +1,6 @@
 [package]
 name = "gadgetcare-app"
-version = "0.1.5"
+version = "0.1.6"
 description = "GadgetCare native app - full online via server web GadgetCare (gadgetcare.vercel.app)"
 authors = ["GadgetCare"]
 edition = "2021"
