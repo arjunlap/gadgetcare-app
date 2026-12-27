@@ -11,6 +11,12 @@ same accounts, same database, same data. Sign in with your **web account**
 and everything you do in the app appears on the web instantly (and vice
 versa). No separate server to deploy.
 
+Since **v0.1.6** the app is **LOGIN-ONLY: registration is locked**. The online
+mode authenticates with a **server session token** (`rbm_session` cookie), so
+OWNER accounts are created **on the web** (`https://gadgetcare.vercel.app/signup`)
+and then used to sign in on any device. The login screen shows a locked
+"Pendaftaran dikunci" box with a copy-able sign-up address.
+
 ```
 +----------------------------------------------------------+
 |  GadgetCare native app (this repo)                       |
@@ -74,7 +80,7 @@ Key points:
 | `src/lib/api.ts` | API client (native HTTP bridge, session cookie, auth endpoints) |
 | `src/lib/config.ts` | Server URL (default `https://gadgetcare.vercel.app`, changeable in Settings) |
 | `src/lib/local-db.ts` | Types + one-time migration source for old v0.1.3 data |
-| `src/components/rbm/` | UI replicas: ServerSetup, Login, Signup, Shell, Dashboard, Service, Kas, Items, Customers, Settings |
+| `src/components/rbm/` | UI replicas: ServerSetup, Login, Shell, Dashboard, Service, Kas, Items, Customers, Settings |
 | `src-tauri/src/lib.rs` | Tauri v2 shell + `api_fetch` HTTP bridge (reqwest, rustls) |
 | `src-tauri/` | Config, capabilities, committed `icons/icon.png` |
 | `scripts/gen_icon.py` | Fallback 1024x1024 icon generator (pure Python) |
@@ -93,8 +99,10 @@ First launch flow:
 
 1. The app connects to `https://gadgetcare.vercel.app` (the same server as
    the web). The address can be changed in Settings or on the connect screen.
-2. **Masuk** with your **GadgetCare web account** (email + password), or
-   **Daftar** to create a new OWNER account (username + email + password).
+2. **Masuk** with your **GadgetCare web account** (email + password).
+   Registration is locked in the app — create the OWNER account on the web
+   (`https://gadgetcare.vercel.app/signup`), the login screen has a
+   copy button for the address.
 3. Old v0.1.3 data on the device is offered for one-time upload if the
    server account is still empty.
 
@@ -113,7 +121,7 @@ npm run tauri android build  # APKs
 - **Release**: push a tag to also publish a GitHub Release with all files:
 
 ```bash
-git tag v0.1.5 && git push origin v0.1.5
+git tag v0.1.6 && git push origin v0.1.6
 ```
 
 | OS | Files |
@@ -142,6 +150,10 @@ updating (signature changes). macOS Gatekeeper/Windows SmartScreen: right-click
 
 - The server enforces authentication on every `/api/*` data route
   (session cookie). The app stores the cookie locally; sign out clears it.
+- **Registration is locked inside the app (v0.1.6)**: the app never calls
+  `/api/auth/register`, so new stores can only be created from the web where
+  they belong. Hand out devices to staff with confidence — they can sign in
+  with existing accounts but cannot spawn new ones.
 - Use a private/HTTPS server URL if you change the default server in Settings.
 - For full control (own domain, backups, user management) deploy the web app
   on your own Vercel account and point the app at that URL.
