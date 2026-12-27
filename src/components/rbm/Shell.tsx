@@ -1,6 +1,8 @@
 import { useState } from "react";
 import {
   ArrowUpFromLine,
+  Banknote,
+  BarChart3,
   Cloud,
   CloudOff,
   Home,
@@ -18,7 +20,7 @@ import { useLang } from "../../lib/i18n";
 import { useConnState, type ConnState } from "../../lib/api";
 import { GCMark } from "./GCMark";
 
-export type ViewKey = "dashboard" | "service" | "kas" | "items" | "customers" | "settings";
+export type ViewKey = "dashboard" | "service" | "kas" | "items" | "customers" | "reports" | "bills" | "settings";
 
 const MENU: { key: ViewKey; icon: typeof Home; id: string; en: string }[] = [
   { key: "dashboard", icon: Home, id: "Dashboard", en: "Dashboard" },
@@ -26,6 +28,8 @@ const MENU: { key: ViewKey; icon: typeof Home; id: string; en: string }[] = [
   { key: "kas", icon: Wallet, id: "Kas", en: "Cash" },
   { key: "items", icon: Warehouse, id: "Gudang", en: "Warehouse" },
   { key: "customers", icon: Users, id: "Pelanggan", en: "Customers" },
+  { key: "reports", icon: BarChart3, id: "Laporan", en: "Reports" },
+  { key: "bills", icon: Banknote, id: "Tagihan", en: "Bills" },
   { key: "settings", icon: Settings, id: "Pengaturan", en: "Settings" },
 ];
 
@@ -133,7 +137,7 @@ export default function Shell({
           </button>
         </nav>
         <div className="px-4 py-3 text-[11px]" style={{ color: "var(--rbm-muted)" }}>
-          Copyright © 2026 GadgetCare · v0.1.6
+          Copyright © 2026 GadgetCare · v0.1.7
         </div>
       </aside>
 
