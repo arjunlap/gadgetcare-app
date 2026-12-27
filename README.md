@@ -61,7 +61,14 @@ Key points:
   cash (categories, filters, edit/delete), warehouse (device/sparepart/product,
   storage locations, min-stock alerts, stock in/out + history), customers
   (search, detail + service history, WhatsApp quick chat), dashboard (monthly
-  summary, unpaid bills, 6-month profit chart, assets, low-stock warnings).
+  summary, unpaid bills, 6-month profit chart, assets, low-stock warnings),
+  **reports (v0.1.7)**: monthly recap with month picker, cash-in/out/net-profit
+  vs last month, cash by category, by technician, payment methods, queue
+  status, top-5 customers, plus **one-tap CSV export** (services / cash /
+  customers / items copied to clipboard, `;`-separated for Excel/Sheets) and
+  **bills (v0.1.7)**: all unpaid services across months (oldest first),
+  outstanding total, WhatsApp reminder with an auto-filled message, and
+  settle-from-list (CASH / TRANSFER / QRIS).
 - **Offline tolerance**: without internet the UI still shows the last data and
   writes are queued and re-sent automatically; the topbar chip shows
   `Online / n tertunda / Offline`.
