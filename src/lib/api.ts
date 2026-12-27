@@ -24,13 +24,6 @@ export interface SessionUser {
   username?: string;
 }
 
-export interface RegisterPayload {
-  username: string;
-  storeName?: string;
-  email: string;
-  password: string;
-}
-
 export class ApiError extends Error {
   status: number;
   kind: "network" | "auth" | "config" | "server";
@@ -300,31 +293,12 @@ export async function login(email: string, password: string): Promise<SessionUse
   return u;
 }
 
-export async function registerStore(payload: RegisterPayload): Promise<SessionUser> {
-  await request("/api/auth/register", {
-    method: "POST",
-    body: {
-      username: payload.username,
-      storeName: payload.storeName || payload.username,
-      email: payload.email,
-      password: payload.password,
-    },
-  });
-  let u: SessionUser | null = null;
-  try {
-    u = await me();
-  } catch {
-    u = null;
-  }
-  if (!u) {
-    throw new ApiError(
-      "auth",
-      401,
-      "Registrasi berhasil. Silakan masuk dengan akun baru Anda.",
-    );
-  }
-  return u;
-}
+/* ============================================================
+   v0.1.6: endpoint /api/auth/register TIDAK dipakai aplikasi lagi.
+   Pendaftaran dikunci di sisi aplikasi (mode online memakai token
+   sesi server) — pembuatan akun OWNER hanya lewat web GadgetCare
+   (gadgetcare.vercel.app/signup).
+   ============================================================ */
 
 export async function me(): Promise<SessionUser | null> {
   const res = await request<{ user: unknown }>("/api/auth/me");
